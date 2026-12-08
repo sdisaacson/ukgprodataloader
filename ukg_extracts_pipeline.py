@@ -66,7 +66,7 @@ def _range() -> tuple:
 def _client() -> RESTClient:
     """RESTClient with the tenant headers + Basic auth from secrets."""
     return RESTClient(
-        base_url=BASE_URL,
+        base_url=_secret_or_none("UKG_BASE_URL") or BASE_URL,
         headers={
             "us-customer-api-key": dlt.secrets["UKG_API_KEY"],
             "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
