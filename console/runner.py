@@ -112,6 +112,23 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def effective_status(tenant_dir: Path) -> RunStatus:
+    """read_status plus restart-safety: a "running" status whose pid is gone
+    is finalized as failed/app-restarted and persisted."""
+    status = read_status(tenant_dir)
+    if status.state == "running" and (status.pid is None or not pid_alive(status.pid)):
+        failed = RunStatus(
+            state="failed",
+            pid=status.pid,
+            started=status.started,
+            ended=_now_iso(),
+            reason="app-restarted",
+        )
+        write_status(tenant_dir, failed)
+        return failed
+    return status
+
+
 def _iso_day(day: str) -> str:
     return date.fromisoformat(day).isoformat()
 
@@ -196,14 +213,14 @@ def start_run(
 ) -> RunStatus:
     """Launch the pipeline for one tenant; RunError on already-running or cap."""
     tenant_dir = Path(tenants_root) / slug
-    if read_status(tenant_dir).state == "running":
+    if effective_status(tenant_dir).state == "running":
         raise RunError("already-running", f"tenant {slug} is already running")
     running_others = sum(
         1
         for entry in Path(tenants_root).iterdir()
         if entry.is_dir()
         and entry.name != slug
-        and read_status(entry).state == "running"
+        and effective_status(entry).state == "running"
     )
     if running_others >= cap:
         raise RunError("cap", f"concurrency cap of {cap} running tenants reached")
@@ -251,7 +268,7 @@ def start_run(
 def cancel_run(*, tenants_root: Path, slug: str) -> RunStatus:
     """Cancel a running run; SIGTERM its process group, escalating to SIGKILL."""
     tenant_dir = Path(tenants_root) / slug
-    status = read_status(tenant_dir)
+    status = effective_status(tenant_dir)
     handle = RUNS.get(slug)
     if handle is not None:  # in-memory path: the watcher's poll loop escalates
         handle.cancelled = True
