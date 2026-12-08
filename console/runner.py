@@ -1,0 +1,220 @@
+"""Run lifecycle: guards, per-run config, subprocess launch, status finalization."""
+
+import json
+import os
+import subprocess
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from console.dltconfig import regenerate_config
+
+GRACE_SECONDS = 10
+
+STATUS_FILE = "run.status"
+LOG_FILE = "run.log"
+
+
+class RunError(Exception):
+    """Refusal to start; reason in {"already-running", "cap", "not-running"}."""
+
+    def __init__(self, reason: str, message: str | None = None):
+        self.reason = reason
+        super().__init__(message or reason)
+
+
+@dataclass
+class RunStatus:
+    state: str
+    pid: int | None = None
+    started: str | None = None
+    ended: str | None = None
+    exit_code: int | None = None
+    reason: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "state": self.state,
+            "pid": self.pid,
+            "started": self.started,
+            "ended": self.ended,
+            "exit_code": self.exit_code,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "RunStatus":
+        return cls(
+            state=data.get("state", "idle"),
+            pid=data.get("pid"),
+            started=data.get("started"),
+            ended=data.get("ended"),
+            exit_code=data.get("exit_code"),
+            reason=data.get("reason"),
+        )
+
+
+@dataclass
+class RunHandle:
+    popen: subprocess.Popen
+    cancelled: bool = False
+
+
+# Live runs by slug; the watcher removes the entry when the run finalizes.
+RUNS: dict[str, RunHandle] = {}
+
+# Task 9 route tests monkeypatch this to a stub command.
+DEFAULT_CMD: list[str] | None = None
+
+
+def read_status(tenant_dir: Path) -> RunStatus:
+    """Read run.status; a missing or unparsable file reads as idle."""
+    try:
+        data = json.loads((Path(tenant_dir) / STATUS_FILE).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError, UnicodeDecodeError):
+        return RunStatus(state="idle")
+    if not isinstance(data, dict):
+        return RunStatus(state="idle")
+    return RunStatus.from_dict(data)
+
+
+def write_status(tenant_dir: Path, status: RunStatus) -> None:
+    (Path(tenant_dir) / STATUS_FILE).write_text(
+        json.dumps(status.to_dict(), indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def log_tail(tenant_dir: Path, max_bytes: int = 8000) -> str:
+    """Last max_bytes of run.log; empty string when there is no log yet."""
+    try:
+        data = (Path(tenant_dir) / LOG_FILE).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    return data[-max_bytes:].decode("utf-8", errors="replace")
+
+
+def pid_alive(pid: int | None) -> bool:
+    if pid is None or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # alive but owned by someone else
+        return True
+    return True
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _iso_day(day: str) -> str:
+    return date.fromisoformat(day).isoformat()
+
+
+def _day_start(day: str) -> str:
+    return f"{_iso_day(day)}T00:00:00.000Z"
+
+
+def _day_end(day: str) -> str:
+    return f"{_iso_day(day)}T23:59:59.000Z"
+
+
+def _date_env(start_date: str | None, end_date: str | None) -> dict[str, str]:
+    """START_DATE/END_DATE in UKG format; both, computed defaults, or neither."""
+    if start_date and end_date:
+        return {"START_DATE": _day_start(start_date), "END_DATE": _day_end(end_date)}
+    if not start_date and not end_date:
+        end = datetime.now(timezone.utc).date()
+        start = end - timedelta(days=30)
+        return {"START_DATE": _day_start(start.isoformat()), "END_DATE": _day_end(end.isoformat())}
+    return {}  # a single omitted date takes the pipeline's own defaults
+
+
+def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None:
+    """Wait for the run to exit and finalize its status (Task 7 rewrites this body)."""
+    try:
+        rc = handle.popen.wait()
+        final = "done" if rc == 0 else "failed"
+        write_status(
+            tenant_dir,
+            RunStatus(
+                state=final,
+                pid=handle.popen.pid,
+                started=started,
+                ended=_now_iso(),
+                exit_code=rc,
+            ),
+        )
+    except Exception:  # noqa: BLE001 - a daemon watcher must never take the process down
+        pass
+    finally:
+        RUNS.pop(slug, None)
+
+
+def start_run(
+    *,
+    tenants_root: Path,
+    slug: str,
+    repo_root: Path,
+    venv_python: Path,
+    extracts_root: Path,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    cap: int = 2,
+    cmd: list[str] | None = None,
+) -> RunStatus:
+    """Launch the pipeline for one tenant; RunError on already-running or cap."""
+    tenant_dir = Path(tenants_root) / slug
+    if read_status(tenant_dir).state == "running":
+        raise RunError("already-running", f"tenant {slug} is already running")
+    running_others = sum(
+        1
+        for entry in Path(tenants_root).iterdir()
+        if entry.is_dir()
+        and entry.name != slug
+        and read_status(entry).state == "running"
+    )
+    if running_others >= cap:
+        raise RunError("cap", f"concurrency cap of {cap} running tenants reached")
+
+    date_env = _date_env(start_date, end_date)  # validate before any state change
+    started = _now_iso()
+    regenerate_config(tenant_dir, extracts_root)
+    write_status(tenant_dir, RunStatus(state="running", started=started))
+
+    env = os.environ | {
+        "DLT_HOME": str(tenant_dir),
+        "PYTHONPATH": str(repo_root),
+    } | date_env
+    command = cmd or DEFAULT_CMD or [str(venv_python), str(repo_root / "ukg_extracts_pipeline.py")]
+
+    try:
+        with (tenant_dir / LOG_FILE).open("w") as log_fh:  # truncate run.log at launch
+            popen = subprocess.Popen(
+                command,
+                cwd=str(tenant_dir),
+                env=env,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+    except OSError:
+        write_status(
+            tenant_dir,
+            RunStatus(state="failed", started=started, ended=_now_iso(), reason="spawn-failed"),
+        )
+        raise
+
+    # The pid status is written before the watcher starts, so the watcher can
+    # never be overtaken and leave a stale "running" status behind.
+    running = RunStatus(state="running", pid=popen.pid, started=started)
+    write_status(tenant_dir, running)
+    handle = RunHandle(popen=popen)
+    RUNS[slug] = handle
+    threading.Thread(
+        target=_watch, args=(slug, tenant_dir, handle, started), name=f"run-watch-{slug}", daemon=True
+    ).start()
+    return running
