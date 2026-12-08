@@ -6,6 +6,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONSOLE_DIR = REPO_ROOT / "console"
 TENANTS_DIR = CONSOLE_DIR / "tenants"
 SETTINGS_FILE = CONSOLE_DIR / "settings.json"
+TEMPLATES_DIR = CONSOLE_DIR / "templates"
 PIPELINE_SCRIPT = REPO_ROOT / "ukg_extracts_pipeline.py"
 VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 

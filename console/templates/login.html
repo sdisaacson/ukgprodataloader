@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Log in — UKG Extracts Console{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+<h1>Log in</h1>
+{% if error %}<p class="error">Invalid password</p>{% endif %}
+<form method="post" action="/login">
+  <label for="password">Password</label>
+  <input type="password" id="password" name="password" required autofocus>
+  <button type="submit">Log in</button>
+</form>
+{% endblock %}

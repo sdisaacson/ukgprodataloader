@@ -2,9 +2,12 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Form, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
 
-from console import config
+from console import auth, config
 
 
 def create_app(
@@ -12,14 +15,45 @@ def create_app(
 ) -> FastAPI:
     tenants_root = tenants_root if tenants_root is not None else config.TENANTS_DIR
     settings_file = settings_file if settings_file is not None else config.SETTINGS_FILE
+    app_password = auth.get_password()
+    templates = Jinja2Templates(directory=config.TEMPLATES_DIR)
 
-    app = FastAPI(title="UKG Extracts Console")
+    app = FastAPI(
+        title="UKG Extracts Console",
+        dependencies=[Depends(auth.require_auth)],
+    )
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
+    app.add_middleware(
+        SessionMiddleware, secret_key=auth.session_secret(app_password)
+    )
+    app.add_exception_handler(auth.NotAuthenticated, auth.redirect_to_login)
 
     # Permanently auth-exempt: the health probe must answer without login.
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    # Login is the other exempt path (see auth.EXEMPT_PATHS): it renders the
+    # form, checks the password, and on success marks the session.
+    @app.get("/login")
+    def login_form(request: Request):
+        return templates.TemplateResponse(request, "login.html", {"error": False})
+
+    @app.post("/login")
+    def login_submit(request: Request, password: str = Form(default="")):
+        if password != app_password:
+            return templates.TemplateResponse(request, "login.html", {"error": True})
+        request.session[auth.SESSION_KEY] = True
+        return RedirectResponse("/", status_code=302)
+
+    @app.post("/logout")
+    def logout(request: Request):
+        request.session.clear()
+        return RedirectResponse("/login", status_code=302)
+
+    @app.get("/")
+    def home(request: Request):
+        return templates.TemplateResponse(request, "base.html", {})
 
     return app
