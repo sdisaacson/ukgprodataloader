@@ -19,21 +19,29 @@ added later without design changes).
 
 ## Goals
 
-- Per-tenant settings CRUD: base URL plus the four `UKG_*` credentials,
-  entered in the web UI, saved to dlt-native files.
+- Per-tenant settings create/edit — **no delete in v1**: base URL plus the
+  four `UKG_*` credentials, entered in the web UI, saved to dlt-native files.
 - Per-tenant "Run" with an editable date window (default: trailing 30 days);
   full pipeline, all stages.
+- Cancel a run in flight (45-minute runs make wrong-window launches a
+  realistic event); half-written output is simply replaced by the next run.
+- Configurable extracts root: one app-level setting for where tenants'
+  extracts folders live (another IT team collects them for distribution);
+  each tenant's `bucket_url` is regenerated from the root on every run, so
+  removable-drive path drift never breaks the handoff.
 - Strict isolation: each tenant has its own working directory, its own
-  `.dlt/config.toml` and `.dlt/secrets.toml`, and its own `data_extracts`
-  output folder. No cross-tenant visibility; no merging, ever.
-- Live run status (idle / running / done / failed) and a transient per-tenant
-  log. No run history of any kind.
+  `.dlt/config.toml` and `.dlt/secrets.toml`, and its own extracts folder
+  under the extracts root. No cross-tenant visibility; no merging, ever.
+- Live run status (idle / running / done / failed / cancelled) and a
+  transient per-tenant log. No run history of any kind.
 - Single-operator gate: one password for the whole console.
 
 ## Non-goals
 
 - Multi-user accounts, roles, self-registration (single operator).
 - Run history, audit trail, or past-run artifacts.
+- Deleting tenants (v1 is create and edit only; removal waits until tenant
+  churn is understood).
 - Scheduling inside the app.
 - Stage selection (the pipeline's `stages=[...]` hook allows adding later).
 - Distributing extracts to departments (handled by another IT team).
@@ -87,23 +95,44 @@ added later without design changes).
   ```
   console/tenants/<tenant-slug>/
     tenant.json          # {display_name} — non-secret metadata
-    .dlt/config.toml     # bucket_url=file://<abs>/console/tenants/<slug>/data_extracts,
-                         # data_writer.disable_compression=true, runtime retries
+    .dlt/config.toml     # bucket_url=file://<extracts_root>/<slug>/data_extracts,
+                         # regenerated at each run launch; data_writer
+                         # disable_compression, runtime retries
     .dlt/secrets.toml    # UKG_API_KEY, UKG_CLIENT_ID, UKG_USERNAME,
                          # UKG_PASSWORD, UKG_BASE_URL   (chmod 600)
     data_extracts/       # output, recreated per run
     run.log              # transient, truncated per run
-    run.status           # transient JSON {state, started, ended, exit_code}
+    run.status           # transient JSON {state, pid, started, ended,
+                         # exit_code}
   ```
+
+- **App-level settings:** `console/settings.json` (gitignored) holds the
+  extracts root path and the concurrency cap. A small Settings page edits
+  the extracts root, because drive remounts move it. Paths are derived at
+  run launch, never stored stale.
 
 - **Run mechanics:** `POST /tenants/<slug>/run` with optional start/end dates
   → refuse if a run is already in flight → launch subprocess:
   `<repo>/.venv/bin/python <repo>/ukg_extracts_pipeline.py` with cwd = tenant
-  dir, `PYTHONPATH=<repo>` (so `from ukg_pipeline import ...` resolves), env
-  `START_DATE`/`END_DATE` in the pipeline's `UKG_DATE_FMT` (the pipeline
-  already reads these — `ukg_extracts_pipeline.py:55-63`), stdout/stderr →
-  `run.log`. Run status written at start and completion. One concurrent run
+  dir, `PYTHONPATH=<repo>` (so `from ukg_pipeline import ...` resolves),
+  `DLT_HOME=<tenant dir>` (so a missing tenant `.dlt` can never fall back to
+  the repo root's credentials — builder's call), env `START_DATE`/`END_DATE`
+  in the pipeline's `UKG_DATE_FMT` (the pipeline already reads these —
+  `ukg_extracts_pipeline.py:55-63`; dlt env vars override toml), stdout/stderr
+  → `run.log`. Run status written at start and completion. One concurrent run
   per tenant; multiple tenants may run at once (cap configurable, default 2).
+- **Console restarts (builder's call):** the subprocess outlives the app.
+  `run.status` records the child's pid; liveness is checked on read, so a
+  live orphan still counts as running and keeps the double-run guard correct,
+  while a dead pid from an app restart is marked `failed` with reason
+  `app-restarted`. A live orphan is left to finish — the next run recreates
+  the extracts regardless.
+- **Cancel:** `POST /tenants/<slug>/cancel`. The child runs in its own
+  process group; cancel sends SIGTERM to the group, then SIGKILL after a
+  grace period (grace length left to the builder), writes state `cancelled`
+  to `run.status`, and notes the cancellation in `run.log`. Half-written
+  files in the extracts folder are left in place; the next run recreates
+  everything per current settings.
 - **Pipeline companion change (same branch):** read base URL from secrets as
   `UKG_BASE_URL`, fallback `https://servicet.ultipro.com`; tenant form
   includes it with the default filled in.
@@ -117,7 +146,9 @@ added later without design changes).
 - pytest suite for the app: auth gate; tenant create/edit writes files with
   correct permissions; secret masking (GET responses never contain secret
   values); blank-field-keeps-existing behavior; double-run guard;
-  `run.status` transitions.
+  `run.status` transitions; cancel mid-run against a stub long-running child
+  (asserts state `cancelled` and the child is gone); extracts-root change
+  reflected in the tenant's regenerated `bucket_url`.
 - Pipeline smoke test with a stub script to validate cwd/env/status plumbing
   without calling UKG.
 - TDD per the superpowers workflow.
@@ -127,3 +158,4 @@ added later without design changes).
 - Template look (plain and functional; no design system needed).
 - Polling mechanism details (meta-refresh is acceptable for v1).
 - Tenant-slug validation rules; concurrency cap default; log tail length.
+- Cancel grace period before SIGKILL; SIGTERM handling in the runner.
