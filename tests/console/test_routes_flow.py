@@ -150,7 +150,7 @@ def test_double_run_error_surfaced(client, monkeypatch):
     assert "already-running" in page.text
 
 
-def test_settings_page_updates_extracts_root(client, tmp_path):
+def test_settings_page_updates_root(client, tmp_path):
     target = tmp_path / "extracts-here"
     r = client.post(
         "/settings",
