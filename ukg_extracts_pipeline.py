@@ -208,7 +208,15 @@ def pay_register() -> Iterator[dict]:
     _CACHE["employee_ids"] = employee_ids
 
 
-@dlt.resource(name="payroll_deductions_history", write_disposition="replace")
+@dlt.resource(
+    name="payroll_deductions_history",
+    write_disposition="replace",
+    # pin sparse/always-null UKG fields so the columns always materialize
+    columns={
+        "batch_id": {"data_type": "text"},
+        "dependent_record_id": {"data_type": "text"},
+    },
+)
 def payroll_deductions_history() -> Iterator[dict]:
     """Deduction history lines, one request per in-range pay date."""
     yield from _per_pay_date("payroll/v1/payroll-deductions-history")
@@ -231,7 +239,15 @@ def _per_employee(path: str, id_param: str):
         )
 
 
-@dlt.resource(name="employee_employment_details", write_disposition="replace")
+@dlt.resource(
+    name="employee_employment_details",
+    write_disposition="replace",
+    # pin sparse/always-null UKG fields so the columns always materialize
+    columns={
+        "clock_code": {"data_type": "text"},
+        "suspension_date": {"data_type": "date"},
+    },
+)
 def employee_employment_details() -> Iterator[dict]:
     """Employment details per employee (employeeID param casing)."""
     yield from _per_employee("personnel/v1/employee-employment-details", "employeeID")
@@ -243,13 +259,33 @@ def employee_job_history_details() -> Iterator[dict]:
     yield from _per_employee("personnel/v1/employee-job-history-details", "employeeId")
 
 
-@dlt.resource(name="employee_compensation_details", write_disposition="replace")
+@dlt.resource(
+    name="employee_compensation_details",
+    write_disposition="replace",
+    # pin sparse/always-null UKG field so the column always materializes
+    columns={"currency_code": {"data_type": "text"}},
+)
 def employee_compensation_details() -> Iterator[dict]:
     """Compensation snapshot per employee (employeeId param casing)."""
     yield from _per_employee("personnel/v1/compensation-details", "employeeId")
 
 
-@dlt.resource(name="person_details", write_disposition="replace")
+@dlt.resource(
+    name="person_details",
+    write_disposition="replace",
+    # pin sparse/always-null UKG fields so the columns always materialize
+    columns={
+        "additional_name1": {"data_type": "text"},
+        "additional_name2": {"data_type": "text"},
+        "chk_cashing_inst_code": {"data_type": "text"},
+        "date_deceased": {"data_type": "date"},
+        "date_of_cobra_export": {"data_type": "date"},
+        "date_of_cobra_letter": {"data_type": "date"},
+        "integration_user_key": {"data_type": "text"},
+        "nationality2": {"data_type": "text"},
+        "nationality3": {"data_type": "text"},
+    },
+)
 def person_details() -> Iterator[dict]:
     """Person details per employee (employeeId param casing)."""
     yield from _per_employee("personnel/v1/person-details", "employeeId")
