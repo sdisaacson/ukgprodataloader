@@ -2,8 +2,10 @@
 
 import json
 import os
+import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -133,11 +135,28 @@ def _date_env(start_date: str | None, end_date: str | None) -> dict[str, str]:
     return {}  # a single omitted date takes the pipeline's own defaults
 
 
-def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None:
-    """Wait for the run to exit and finalize its status (Task 7 rewrites this body)."""
+def _kill_group(pid: int, sig: int) -> None:
+    """Signal a run's process group; already-dead or foreign groups are ignored."""
     try:
-        rc = handle.popen.wait()
-        final = "done" if rc == 0 else "failed"
+        os.killpg(os.getpgid(pid), sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None:
+    """Poll the run until exit, escalating a cancel to SIGKILL, then finalize."""
+    try:
+        deadline = None
+        while True:
+            rc = handle.popen.poll()
+            if rc is not None:
+                break
+            if handle.cancelled:
+                deadline = deadline or time.monotonic() + GRACE_SECONDS
+                if time.monotonic() > deadline:
+                    os.killpg(os.getpgid(handle.popen.pid), signal.SIGKILL)
+            time.sleep(0.25)
+        final = "cancelled" if handle.cancelled else ("done" if rc == 0 else "failed")
         write_status(
             tenant_dir,
             RunStatus(
@@ -146,12 +165,21 @@ def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None
                 started=started,
                 ended=_now_iso(),
                 exit_code=rc,
+                reason="cancelled" if final == "cancelled" else None,
             ),
         )
-    except Exception:  # noqa: BLE001 - a daemon watcher must never take the process down
-        pass
     finally:
         RUNS.pop(slug, None)
+
+
+def _finish_cancel(tenant_dir: Path, pid: int, started: str | None) -> None:
+    """Orphan cancel: after the grace period, SIGKILL the group and mark cancelled."""
+    time.sleep(GRACE_SECONDS)
+    _kill_group(pid, signal.SIGKILL)
+    write_status(
+        tenant_dir,
+        RunStatus(state="cancelled", pid=pid, started=started, ended=_now_iso(), reason="cancelled"),
+    )
 
 
 def start_run(
@@ -218,3 +246,25 @@ def start_run(
         target=_watch, args=(slug, tenant_dir, handle, started), name=f"run-watch-{slug}", daemon=True
     ).start()
     return running
+
+
+def cancel_run(*, tenants_root: Path, slug: str) -> RunStatus:
+    """Cancel a running run; SIGTERM its process group, escalating to SIGKILL."""
+    tenant_dir = Path(tenants_root) / slug
+    status = read_status(tenant_dir)
+    handle = RUNS.get(slug)
+    if handle is not None:  # in-memory path: the watcher's poll loop escalates
+        handle.cancelled = True
+        _kill_group(handle.popen.pid, signal.SIGTERM)
+        return read_status(tenant_dir)
+    if status.state != "running" or not pid_alive(status.pid):
+        raise RunError("not-running", f"tenant {slug} is not running")
+    # Orphan path: no handle (e.g. after a restart); finish the kill ourselves.
+    _kill_group(status.pid, signal.SIGTERM)
+    threading.Thread(
+        target=_finish_cancel,
+        args=(tenant_dir, status.pid, status.started),
+        name=f"run-cancel-{slug}",
+        daemon=True,
+    ).start()
+    return status
