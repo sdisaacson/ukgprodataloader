@@ -1,5 +1,6 @@
 """FastAPI app factory for the UKG extracts console."""
 
+import secrets
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, Request
@@ -42,7 +43,9 @@ def create_app(
 
     @app.post("/login")
     def login_submit(request: Request, password: str = Form(default="")):
-        if password != app_password:
+        # compare_digest on bytes: timing-safe, and .encode() keeps non-ASCII
+        # attempts a normal rejection instead of a TypeError.
+        if not secrets.compare_digest(password.encode(), app_password.encode()):
             return templates.TemplateResponse(request, "login.html", {"error": True})
         request.session[auth.SESSION_KEY] = True
         return RedirectResponse("/", status_code=302)

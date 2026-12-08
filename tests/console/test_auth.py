@@ -23,6 +23,10 @@ def test_wrong_password(client):
     assert r.status_code == 200 and "Invalid password" in r.text
     assert client.get("/", follow_redirects=False).status_code == 302
 
+def test_non_ascii_password_rejected(client):
+    r = client.post("/login", data={"password": "pässwörd"})
+    assert r.status_code == 200 and "Invalid password" in r.text
+
 def test_missing_password_setup_fails(tmp_path, monkeypatch):
     monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
     with pytest.raises(RuntimeError):
