@@ -117,7 +117,15 @@ def _in_range(date_str: str, start, end) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@dlt.resource(name="paygroup_payperiods", write_disposition="replace")
+@dlt.resource(
+    name="paygroup_payperiods",
+    write_disposition="replace",
+    # pin sparse/always-null UKG fields so the columns always materialize
+    columns={
+        "combine_nacha_file_name": {"data_type": "text"},
+        "ob_type": {"data_type": "text"},
+    },
+)
 def paygroup_payperiods() -> Iterator[dict]:
     """Full pay-period calendar pull; caches in-range pay groups + dates."""
     client = _client()
@@ -141,7 +149,12 @@ def paygroup_payperiods() -> Iterator[dict]:
 # ---------------------------------------------------------------------------
 
 
-@dlt.resource(name="company_pay_statements", write_disposition="replace")
+@dlt.resource(
+    name="company_pay_statements",
+    write_disposition="replace",
+    # pin sparse/always-null UKG field so the column always materializes
+    columns={"companyphoneext": {"data_type": "text"}},
+)
 def company_pay_statements() -> Iterator[dict]:
     """One POST per pay group from stage 1 (JSONL output)."""
     pay_groups = _CACHE.get("pay_groups")
