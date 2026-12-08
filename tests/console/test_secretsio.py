@@ -25,6 +25,11 @@ def test_base_url_required(tmp_path):
         apply_settings_update(tmp_path, base_url="", api_key=None,
                               client_id=None, username=None, password=None)
 
+def test_base_url_stored_stripped(tmp_path):
+    apply_settings_update(tmp_path, base_url="  https://servicet.ultipro.com \n", api_key=None,
+                          client_id=None, username=None, password=None)
+    assert read_secrets(tmp_path)["UKG_BASE_URL"] == "https://servicet.ultipro.com"
+
 def test_rewrite_enforces_0600(tmp_path):
     write_secrets(tmp_path, {"UKG_API_KEY": "k1"})
     secrets_path(tmp_path).chmod(0o644)

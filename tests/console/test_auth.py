@@ -1,6 +1,7 @@
 # tests/console/test_auth.py
 import pytest
 from fastapi.testclient import TestClient
+from console import auth
 from console.app import create_app
 
 @pytest.fixture
@@ -29,5 +30,21 @@ def test_non_ascii_password_rejected(client):
 
 def test_missing_password_setup_fails(tmp_path, monkeypatch):
     monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError):
+        create_app(tenants_root=tmp_path / "t", settings_file=tmp_path / "s.json")
+
+@pytest.mark.parametrize("content", ["", "   \n\t"])  # empty and whitespace-only
+def test_empty_password_file_raises(tmp_path, monkeypatch, content):
+    """An empty console/.password must fail closed, not accept any password."""
+    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / ".password")
+    (tmp_path / ".password").write_text(content, encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        auth.get_password()
+
+def test_empty_password_file_setup_fails(tmp_path, monkeypatch):
+    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / ".password")
+    (tmp_path / ".password").write_text("", encoding="utf-8")
     with pytest.raises(RuntimeError):
         create_app(tenants_root=tmp_path / "t", settings_file=tmp_path / "s.json")

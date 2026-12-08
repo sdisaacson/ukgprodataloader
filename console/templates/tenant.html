@@ -9,6 +9,7 @@
 
 <p>
   Status: <strong>{{ status.state }}</strong>
+  {%- if status.started %} (started: {{ status.started }}){% endif %}
   {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
   {%- if status.exit_code is not none %} (exit code: {{ status.exit_code }}){% endif %}
 </p>

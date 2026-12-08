@@ -66,6 +66,11 @@ class RunHandle:
 # Live runs by slug; the watcher removes the entry when the run finalizes.
 RUNS: dict[str, RunHandle] = {}
 
+# Routes are sync `def` (FastAPI threadpool), so two concurrent POSTs could
+# both pass start_run's guard before either writes "running"; the lock makes
+# its guard -> RUNS-registration sequence atomic.
+START_LOCK = threading.Lock()
+
 # Task 9 route tests monkeypatch this to a stub command.
 DEFAULT_CMD: list[str] | None = None
 
@@ -160,6 +165,12 @@ def _kill_group(pid: int, sig: int) -> None:
         pass
 
 
+def _note_cancelled(tenant_dir: Path) -> None:
+    """Mark the cancellation in run.log (spec Design §Cancel)."""
+    with (Path(tenant_dir) / LOG_FILE).open("a", encoding="utf-8") as f:
+        f.write(f"=== cancelled at {_now_iso()} ===\n")
+
+
 def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None:
     """Poll the run until exit, escalating a cancel to SIGKILL, then finalize."""
     try:
@@ -174,6 +185,8 @@ def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None
                     os.killpg(os.getpgid(handle.popen.pid), signal.SIGKILL)
             time.sleep(0.25)
         final = "cancelled" if handle.cancelled else ("done" if rc == 0 else "failed")
+        if handle.cancelled:
+            _note_cancelled(tenant_dir)
         write_status(
             tenant_dir,
             RunStatus(
@@ -193,6 +206,9 @@ def _finish_cancel(tenant_dir: Path, pid: int, started: str | None) -> None:
     """Orphan cancel: after the grace period, SIGKILL the group and mark cancelled."""
     time.sleep(GRACE_SECONDS)
     _kill_group(pid, signal.SIGKILL)
+    if read_status(tenant_dir).pid != pid:
+        return  # a newer run owns this dir now; don't clobber its status
+    _note_cancelled(tenant_dir)
     write_status(
         tenant_dir,
         RunStatus(state="cancelled", pid=pid, started=started, ended=_now_iso(), reason="cancelled"),
@@ -213,52 +229,54 @@ def start_run(
 ) -> RunStatus:
     """Launch the pipeline for one tenant; RunError on already-running or cap."""
     tenant_dir = Path(tenants_root) / slug
-    if effective_status(tenant_dir).state == "running":
-        raise RunError("already-running", f"tenant {slug} is already running")
-    running_others = sum(
-        1
-        for entry in Path(tenants_root).iterdir()
-        if entry.is_dir()
-        and entry.name != slug
-        and effective_status(entry).state == "running"
-    )
-    if running_others >= cap:
-        raise RunError("cap", f"concurrency cap of {cap} running tenants reached")
-
-    date_env = _date_env(start_date, end_date)  # validate before any state change
-    started = _now_iso()
-    regenerate_config(tenant_dir, extracts_root)
-    write_status(tenant_dir, RunStatus(state="running", started=started))
-
-    env = os.environ | {
-        "DLT_HOME": str(tenant_dir),
-        "PYTHONPATH": str(repo_root),
-    } | date_env
-    command = cmd or DEFAULT_CMD or [str(venv_python), str(repo_root / "ukg_extracts_pipeline.py")]
-
-    try:
-        with (tenant_dir / LOG_FILE).open("w") as log_fh:  # truncate run.log at launch
-            popen = subprocess.Popen(
-                command,
-                cwd=str(tenant_dir),
-                env=env,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-    except OSError:
-        write_status(
-            tenant_dir,
-            RunStatus(state="failed", started=started, ended=_now_iso(), reason="spawn-failed"),
+    with START_LOCK:  # guard -> RUNS registration must be atomic (double-start TOCTOU)
+        if effective_status(tenant_dir).state == "running":
+            raise RunError("already-running", f"tenant {slug} is already running")
+        running_others = sum(
+            1
+            for entry in Path(tenants_root).iterdir()
+            if entry.is_dir()
+            and entry.name != slug
+            and effective_status(entry).state == "running"
         )
-        raise
+        if running_others >= cap:
+            raise RunError("cap", f"concurrency cap of {cap} running tenants reached")
 
-    # The pid status is written before the watcher starts, so the watcher can
-    # never be overtaken and leave a stale "running" status behind.
-    running = RunStatus(state="running", pid=popen.pid, started=started)
-    write_status(tenant_dir, running)
-    handle = RunHandle(popen=popen)
-    RUNS[slug] = handle
+        date_env = _date_env(start_date, end_date)  # validate before any state change
+        started = _now_iso()
+        regenerate_config(tenant_dir, extracts_root)
+        write_status(tenant_dir, RunStatus(state="running", started=started))
+
+        env = os.environ | {
+            "DLT_HOME": str(tenant_dir),
+            "PYTHONPATH": str(repo_root),
+        } | date_env
+        command = cmd or DEFAULT_CMD or [str(venv_python), str(repo_root / "ukg_extracts_pipeline.py")]
+
+        try:
+            with (tenant_dir / LOG_FILE).open("w") as log_fh:  # truncate run.log at launch
+                popen = subprocess.Popen(
+                    command,
+                    cwd=str(tenant_dir),
+                    env=env,
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except OSError:
+            write_status(
+                tenant_dir,
+                RunStatus(state="failed", started=started, ended=_now_iso(), reason="spawn-failed"),
+            )
+            raise
+
+        # The pid status is written before the watcher starts, so the watcher can
+        # never be overtaken and leave a stale "running" status behind.
+        running = RunStatus(state="running", pid=popen.pid, started=started)
+        write_status(tenant_dir, running)
+        handle = RunHandle(popen=popen)
+        RUNS[slug] = handle
+
     threading.Thread(
         target=_watch, args=(slug, tenant_dir, handle, started), name=f"run-watch-{slug}", daemon=True
     ).start()

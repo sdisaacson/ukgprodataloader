@@ -2,7 +2,7 @@
 
 import json
 import urllib.parse
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -122,7 +122,8 @@ def tenant_page(request: Request, slug: str, error: str = ""):
     tenant = _tenant_or_404(request, slug)
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
     saved = secretsio.read_secrets(tenant_dir)
-    today = date.today()
+    # UTC day, matching the runner's no-date defaults
+    today = datetime.now(timezone.utc).date()
     return _templates(request).TemplateResponse(
         request,
         "tenant.html",
@@ -191,6 +192,8 @@ def tenant_run(
         )
     except runner.RunError as e:
         return _redirect(f"/tenants/{slug}", e.reason)
+    except ValueError:  # malformed start/end date; start_run validates before any state change
+        return _redirect(f"/tenants/{slug}", "invalid dates")
     return _redirect(f"/tenants/{slug}")
 
 

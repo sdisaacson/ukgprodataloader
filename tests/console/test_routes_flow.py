@@ -150,6 +150,20 @@ def test_double_run_error_surfaced(client, monkeypatch):
     assert "already-running" in page.text
 
 
+def test_malformed_dates_redirect_with_error(client, tmp_path):
+    """A bad date is a 302 with error=, never a 500, and spawns no run."""
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    r = client.post(
+        "/tenants/retail-department/run",
+        data={"start_date": "2026/12/08", "end_date": "2026-12-08"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 302
+    assert "error=invalid" in r.headers["location"]
+    assert runner.read_status(tdir).state == "idle"  # no run was started
+
+
 def test_settings_page_updates_root(client, tmp_path):
     target = tmp_path / "extracts-here"
     r = client.post(

@@ -20,7 +20,15 @@ def get_password() -> str:
     if password:
         return password
     if PASSWORD_FILE.is_file():
-        return PASSWORD_FILE.read_text(encoding="utf-8").strip()
+        # An empty (or whitespace-only) file must fail closed: otherwise any
+        # password would match (compare_digest(b"", b"")) and the session
+        # secret would collapse to the constant sha256("").
+        password = PASSWORD_FILE.read_text(encoding="utf-8").strip()
+        if not password:
+            raise RuntimeError(
+                "console/.password is empty; set CONSOLE_PASSWORD or write a password to it"
+            )
+        return password
     raise RuntimeError("set CONSOLE_PASSWORD or create console/.password")
 
 

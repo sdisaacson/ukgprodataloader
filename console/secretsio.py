@@ -60,7 +60,7 @@ def apply_settings_update(
     """Write base_url always; "" or None for the others keeps the existing value."""
     if not base_url.strip():
         raise ValueError("base_url must be non-empty")
-    values: dict[str, str] = {"UKG_BASE_URL": base_url}
+    values: dict[str, str] = {"UKG_BASE_URL": base_url.strip()}  # store the validated, stripped URL
     for key, provided in (
         ("UKG_API_KEY", api_key),
         ("UKG_CLIENT_ID", client_id),

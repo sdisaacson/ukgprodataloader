@@ -21,10 +21,11 @@ __marimo__/
 data_extracts/
 notebooks/
 .mcp.json
-
+graphify-out/
+pipeline_metrics.sqlite
 # Git repository
 .git/
-
+ukg_extracts/
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
