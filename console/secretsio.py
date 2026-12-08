@@ -23,12 +23,23 @@ def read_secrets(tenant_dir: Path) -> dict[str, str]:
 
 
 def write_secrets(tenant_dir: Path, values: dict[str, str]) -> None:
-    """Merge values over existing secrets, quoted with json.dumps; file chmod 0600 via os.open."""
+    """Merge values over existing secrets, quoted with json.dumps; file chmod 0600 via os.open.
+
+    Pre-existing top-level entries outside SECRET_KEYS are preserved. Non-string
+    entries or [tables] (which this writer cannot serialize) abort the write with
+    ValueError instead of being silently dropped.
+    """
     merged = read_secrets(tenant_dir)
-    for key in SECRET_KEYS:
-        if key in values:
-            merged[key] = values[key]
-    body = "".join(f"{key} = {json.dumps(merged[key])}\n" for key in SECRET_KEYS if key in merged)
+    merged.update(values)
+    unsupported = sorted(k for k, v in merged.items() if not isinstance(v, str))
+    if unsupported:
+        raise ValueError(
+            "secrets.toml holds non-string value(s) that would be lost on write,"
+            " refusing to overwrite: " + ", ".join(unsupported)
+        )
+    ordered = [k for k in SECRET_KEYS if k in merged]
+    ordered += sorted(k for k in merged if k not in SECRET_KEYS)
+    body = "".join(f"{key} = {json.dumps(merged[key])}\n" for key in ordered)
     d = secrets_path(tenant_dir).parent
     d.mkdir(parents=True, exist_ok=True)
     fd = os.open(d / "secrets.toml", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
