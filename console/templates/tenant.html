@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ tenant.display_name }} — UKG Extracts Console{% endblock %}
+{% block head %}
+{% if status.state == "running" %}<meta http-equiv="refresh" content="5">{% endif %}
+{% endblock %}
+{% block content %}
+<h1>{{ tenant.display_name }} <small>({{ tenant.slug }})</small></h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<p>
+  Status: <strong>{{ status.state }}</strong>
+  {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
+  {%- if status.exit_code is not none %} (exit code: {{ status.exit_code }}){% endif %}
+</p>
+
+<h2>Run</h2>
+<form method="post" action="/tenants/{{ tenant.slug }}/run">
+  <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
+  <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
+  <button type="submit">Run</button>
+</form>
+{% if status.state == "running" %}
+<form method="post" action="/tenants/{{ tenant.slug }}/cancel">
+  <button type="submit">Cancel run</button>
+</form>
+{% endif %}
+
+<h2>Log tail</h2>
+<pre class="log">{{ log }}</pre>
+
+<h2>Settings</h2>
+<form method="post" action="/tenants/{{ tenant.slug }}/settings">
+  <label>Display name <input name="display_name" value="{{ tenant.display_name }}"></label>
+  <label>Base URL <input name="base_url" value="{{ base_url }}"></label>
+  <label>API key <input name="api_key" type="password" autocomplete="off"{% if saved.api_key %} placeholder="{{ placeholder }}"{% endif %}></label>
+  <label>Client ID <input name="client_id" type="password" autocomplete="off"{% if saved.client_id %} placeholder="{{ placeholder }}"{% endif %}></label>
+  <label>Username <input name="username" type="password" autocomplete="off"{% if saved.username %} placeholder="{{ placeholder }}"{% endif %}></label>
+  <label>Password <input name="password" type="password" autocomplete="off"{% if saved.password %} placeholder="{{ placeholder }}"{% endif %}></label>
+  <button type="submit">Save settings</button>
+</form>
+{% endblock %}

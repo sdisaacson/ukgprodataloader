@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from console import auth, config
+from console import auth, config, routes
 
 
 def create_app(
@@ -25,6 +25,7 @@ def create_app(
     )
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
+    app.state.templates = templates
     app.add_middleware(
         SessionMiddleware, secret_key=auth.session_secret(app_password)
     )
@@ -55,8 +56,8 @@ def create_app(
         request.session.clear()
         return RedirectResponse("/login", status_code=302)
 
-    @app.get("/")
-    def home(request: Request):
-        return templates.TemplateResponse(request, "base.html", {})
+    # All console pages live in routes.router; the app-level auth dependency
+    # above gates every one of them (only /healthz and /login are exempt).
+    app.include_router(routes.router)
 
     return app

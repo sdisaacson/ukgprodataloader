@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Tenants — UKG Extracts Console{% endblock %}
+{% block content %}
+<h1>Tenants</h1>
+<p><a href="/tenants/new">New tenant</a></p>
+{% if tenants %}
+<table>
+  <thead><tr><th>Slug</th><th>Display name</th><th>State</th></tr></thead>
+  <tbody>
+  {% for t in tenants %}
+    <tr>
+      <td><a href="/tenants/{{ t.slug }}">{{ t.slug }}</a></td>
+      <td>{{ t.display_name }}</td>
+      <td>{{ t.state }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No tenants yet. <a href="/tenants/new">Create one</a> to get started.</p>
+{% endif %}
+{% endblock %}

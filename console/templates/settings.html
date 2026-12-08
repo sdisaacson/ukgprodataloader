@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Settings — UKG Extracts Console{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/settings">
+  <label>Extracts root <input name="extracts_root" value="{{ extracts_root }}"></label>
+  <label>Concurrency cap <input name="concurrency_cap" type="number" min="1" value="{{ concurrency_cap }}"></label>
+  <button type="submit">Save settings</button>
+</form>
+{% endblock %}

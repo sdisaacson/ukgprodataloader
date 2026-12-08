@@ -205,3 +205,9 @@ marimo/_lsp/
 
 # added by dlthub-start
 !notebooks/onboarding_success/__marimo__/
+
+# UKG extracts console: runtime state and secrets are never committable
+console/tenants/
+console/settings.json
+console/extracts/
+console/.password
