@@ -37,9 +37,12 @@
       if (!res.ok) {
         fail(`failed to load (${res.status})`);
       } else {
+        // non-deprecated 5.x pattern: name the table, load the client, then
+        // point the viewer at the table by name
         const worker = await perspective.worker();
-        const table = worker.table(await res.arrayBuffer());
-        await viewer.load(table);
+        const table = worker.table(await res.arrayBuffer(), { name: "extract" });
+        await viewer.load(worker);
+        await viewer.restore({ table: "extract" });
       }
     } catch (err) {
       fail(`viewer error: ${String(err).slice(0, 160)}`);
