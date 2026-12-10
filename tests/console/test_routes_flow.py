@@ -1,10 +1,12 @@
 # tests/console/test_routes_flow.py
 """Route-level tests: create/edit/run/cancel flow, secret-leak pin, error surfacing."""
 
+import json
 import os
 import signal
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from console import runner, secretsio
 from console.app import create_app
+from metrics_logger import save_metrics_to_sqlite
 
 STUB = Path(__file__).parent / "stub_pipeline.py"
 PLACEHOLDER = "saved — leave blank to keep"
@@ -205,3 +208,59 @@ def test_new_tenant_invalid_input_rerenders(client, tmp_path):
     assert r.status_code == 200
     assert "base_url" in r.text
     assert not (tmp_path / "tenants" / "ok-name").exists()
+
+
+def _row(stage: str, recorded_at: str) -> dict:
+    """One full job_metrics row the way the pipeline writes them."""
+    return {
+        "recorded_at": recorded_at,
+        "pipeline_name": "ukg_extracts_pipeline",
+        "stage_name": stage,
+        "load_id": "pkg-1",
+        "step": "extract",
+        "started_at": None,
+        "finished_at": None,
+        "duration_sec": 1.0,
+        "has_exception": 0,
+        "exception": None,
+        "total_rows": 1,
+        "job_count": 1,
+        "job_id": None,
+        "job_state": None,
+        "file_size_bytes": None,
+    }
+
+
+def test_tenant_page_shows_milestones_and_not_log_tail(client, tmp_path):
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    now = datetime.now(timezone.utc)
+    save_metrics_to_sqlite(
+        [
+            _row("paygroup_payperiods", (now - timedelta(minutes=10)).isoformat()),
+            _row("pay_register", (now - timedelta(minutes=2)).isoformat()),
+        ],
+        db_path=str(tdir / "pipeline_metrics.sqlite"),
+    )
+    # a finished run keeps its `started`, so milestones must stay frozen on the page
+    (tdir / "run.status").write_text(json.dumps({
+        "state": "done", "pid": 99999, "started": (now - timedelta(hours=1)).isoformat(),
+        "ended": now.isoformat(), "exit_code": 0, "reason": None,
+    }), encoding="utf-8")
+
+    page = client.get("/tenants/retail-department")
+
+    assert page.status_code == 200
+    assert "2 stages done" in page.text
+    assert "pay_register" in page.text
+    assert "Log tail" not in page.text
+
+
+def test_tenant_page_without_metrics_db_renders(client):
+    create_retail(client)
+
+    page = client.get("/tenants/retail-department")
+
+    assert page.status_code == 200
+    assert "stages done" not in page.text
+    assert "Log tail" not in page.text

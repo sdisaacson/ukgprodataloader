@@ -124,6 +124,7 @@ def tenant_page(request: Request, slug: str, error: str = ""):
     saved = secretsio.read_secrets(tenant_dir)
     # UTC day, matching the runner's no-date defaults
     today = datetime.now(timezone.utc).date()
+    status = runner.effective_status(tenant_dir)
     return _templates(request).TemplateResponse(
         request,
         "tenant.html",
@@ -133,8 +134,8 @@ def tenant_page(request: Request, slug: str, error: str = ""):
             "base_url": saved.get("UKG_BASE_URL", ""),
             "saved": {field: key in saved for field, key in SECRET_FIELDS},
             "placeholder": PLACEHOLDER,
-            "status": runner.effective_status(tenant_dir),
-            "log": runner.log_tail(tenant_dir),
+            "status": status,
+            "milestones": runner.read_milestones(tenant_dir, status.started),
             "default_start": (today - timedelta(days=30)).isoformat(),
             "default_end": today.isoformat(),
         },

@@ -13,6 +13,9 @@
   {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
   {%- if status.exit_code is not none %} (exit code: {{ status.exit_code }}){% endif %}
 </p>
+{% if milestones %}
+<p>{{ milestones.count }} stages done · last: {{ milestones.last_stage }} at {{ milestones.last_at }}</p>
+{% endif %}
 
 <h2>Run</h2>
 <form method="post" action="/tenants/{{ tenant.slug }}/run">
@@ -25,9 +28,6 @@
   <button type="submit">Cancel run</button>
 </form>
 {% endif %}
-
-<h2>Log tail</h2>
-<pre class="log">{{ log }}</pre>
 
 <h2>Settings</h2>
 <form method="post" action="/tenants/{{ tenant.slug }}/settings">
