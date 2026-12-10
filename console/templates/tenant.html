@@ -20,7 +20,7 @@
   {%- if milestones.last_stage %} · last: {{ milestones.last_stage }} at {{ milestones.last_at }}{% endif %}
 </p>
 {% endif %}
-<p><a href="/metrics?tenant={{ tenant.slug }}">📊 Metrics dashboard</a></p>
+<p><a href="/metrics?tenant={{ tenant.slug }}">📊 Metrics dashboard</a> · <a href="/tenants/{{ tenant.slug }}/files">📁 Extract files</a></p>
 
 <h2>Run</h2>
 <form method="post" action="/tenants/{{ tenant.slug }}/run">

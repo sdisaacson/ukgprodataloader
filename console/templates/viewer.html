@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ file }} — UKG Extracts Console</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; color: #1f2937; background: #f9fafb; }
+    header { display: flex; gap: 1rem; align-items: center; padding: 0.75rem 1.5rem; }
+    header a { color: #2563eb; text-decoration: none; }
+    #viewer { position: absolute; inset: 3.5rem 0 0 0; }
+  </style>
+  <script type="module" src="/files-static/perspective/viewer/dist/cdn/perspective-viewer.js"></script>
+  <script type="module" src="/files-static/perspective/viewer-datagrid/dist/cdn/perspective-viewer-datagrid.js"></script>
+</head>
+<body>
+  <header>
+    <a href="/tenants/{{ tenant.slug }}/files">← files</a>
+    <strong>{{ file }}</strong>
+  </header>
+  <perspective-viewer id="viewer" view="datagrid"></perspective-viewer>
+  <script type="module">
+    const viewer = document.getElementById("viewer");
+    const res = await fetch("{{ data_url }}");
+    if (!res.ok) {
+      document.querySelector("header").insertAdjacentHTML(
+        "beforeend", `<span class="error">failed to load (${res.status})</span>`);
+    } else {
+      await viewer.load(await res.arrayBuffer());
+    }
+  </script>
+</body>
+</html>

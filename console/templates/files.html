@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ tenant.display_name }} files — UKG Extracts Console{% endblock %}
+{% block content %}
+<h1>{{ tenant.display_name }} <small>· extract files</small></h1>
+<p><a href="/tenants/{{ tenant.slug }}">← back to tenant</a> · <a href="/metrics?tenant={{ tenant.slug }}">📊 metrics</a></p>
+
+{% if not files %}
+<p>No completed extracts yet. Run the pipeline first.</p>
+{% endif %}
+
+{% for table, entries in files|groupby('table') %}
+<h2>{{ table }}</h2>
+<table class="files">
+  <tr><th>file</th><th>size</th><th></th></tr>
+  {% for f in entries %}
+  <tr>
+    <td>{{ f.name }}</td>
+    <td>{{ f.size }}</td>
+    <td><a href="/tenants/{{ tenant.slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endfor %}
+{% endblock %}

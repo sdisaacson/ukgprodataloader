@@ -1,0 +1,138 @@
+"""Files listing, Arrow data endpoint, gated static — auth, 404s, traversal."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.ipc as ipc
+import pytest
+from fastapi.testclient import TestClient
+
+from console import runner
+from console.app import create_app
+
+STUB = Path(__file__).parent / "stub_pipeline.py"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    """Auth'd TestClient over a tmp workspace (mirror of test_routes_flow's)."""
+    monkeypatch.setenv("CONSOLE_PASSWORD", "pw")
+    monkeypatch.setenv("STUB_SLEEP", "0.2")
+    monkeypatch.setattr(runner, "DEFAULT_CMD", [sys.executable, str(STUB)])
+    app = create_app(
+        tenants_root=tmp_path / "tenants", settings_file=tmp_path / "settings.json"
+    )
+    c = TestClient(app)
+    assert c.post("/login", data={"password": "pw"}, follow_redirects=False).status_code == 302
+    deadline = time.monotonic() + 10
+    while runner.RUNS and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return c
+
+
+@pytest.fixture()
+def seeded_client(client, tmp_path):
+    extracts = tmp_path / "extracts"
+    tables = extracts / "retail-department" / "data_extracts" / "ukg_extracts"
+    (tables / "paygroup_payperiods").mkdir(parents=True)
+    (tables / "paygroup_payperiods" / "paygroup_payperiods.csv").write_text("a,b\n1,2\n")
+    (tables / "company_pay_statements").mkdir(parents=True)
+    (tables / "company_pay_statements" / "company_pay_statements.00001.CABIWK.p0001.jsonl").write_text('{"a":1}\n')
+    (tmp_path / "settings.json").write_text(json.dumps(
+        {"extracts_root": str(extracts), "concurrency_cap": 1}))
+    r = client.post("/tenants/new", data={
+        "display_name": "Retail Department",
+        "base_url": "https://servicet.ultipro.com",
+    }, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/tenants/retail-department"
+    return client
+
+
+def test_files_page_lists_completed_data(seeded_client):
+    page = seeded_client.get("/tenants/retail-department/files")
+    assert page.status_code == 200
+    assert "paygroup_payperiods.csv" in page.text
+    assert "company_pay_statements.00001.CABIWK.p0001.jsonl" in page.text
+
+
+def test_files_page_empty_tenant_renders(client):
+    client.post("/tenants/new", data={
+        "display_name": "Retail Department",
+        "base_url": "https://servicet.ultipro.com",
+    }, follow_redirects=False)
+    page = client.get("/tenants/retail-department/files")
+    assert page.status_code == 200
+    assert "No completed extracts yet" in page.text
+
+
+def test_unknown_slug_404(client):
+    assert client.get("/tenants/nope/files").status_code == 404
+    assert client.get("/tenants/nope/files/data", params={"file": "a/b.csv"}).status_code == 404
+
+
+def test_data_endpoint_serves_arrow(seeded_client):
+    r = seeded_client.get(
+        "/tenants/retail-department/files/data",
+        params={"file": "paygroup_payperiods/paygroup_payperiods.csv"},
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/vnd.apache.arrow.file")
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    # pyarrow.csv infers types: "1" arrives as int64 — values are what matter
+    assert table.column("a").to_pylist() == [1]
+
+
+def test_data_endpoint_jsonl_page(seeded_client):
+    r = seeded_client.get(
+        "/tenants/retail-department/files/data",
+        params={"file": "company_pay_statements/company_pay_statements.00001.CABIWK.p0001.jsonl"},
+    )
+    assert r.status_code == 200
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    assert table.column("a").to_pylist() == [1]
+
+
+@pytest.mark.parametrize("bad", [
+    "../../secrets", "_dlt_loads/x.jsonl", "company_pay_statements/notes.csv",
+    "a/b/c.csv", "/etc/passwd", "company_pay_statements",
+])
+def test_data_endpoint_traversal_is_404(seeded_client, bad):
+    assert seeded_client.get(
+        "/tenants/retail-department/files/data", params={"file": bad}
+    ).status_code == 404
+
+
+def test_data_endpoint_missing_file_param_is_422(seeded_client):
+    assert seeded_client.get("/tenants/retail-department/files/data").status_code == 422
+
+
+def test_viewer_page_renders(seeded_client):
+    r = seeded_client.get(
+        "/tenants/retail-department/files/view",
+        params={"file": "paygroup_payperiods/paygroup_payperiods.csv"},
+    )
+    assert r.status_code == 200
+    assert "perspective-viewer" in r.text
+
+
+def test_static_serves_perspective_assets_when_present(seeded_client):
+    import console.config as config
+    probe = config.CONSOLE_DIR / "static" / "perspective" / "probe.js"
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_text("console.log(1)\n")
+    try:
+        r = seeded_client.get("/files-static/probe.js")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith(("text/javascript", "application/javascript"))
+    finally:
+        probe.unlink()
+
+
+def test_static_traversal_is_404(seeded_client):
+    assert seeded_client.get("/files-static/..%2F..%2Fsecrets.toml").status_code == 404
+    assert seeded_client.get("/files-static/../pyproject.toml").status_code == 404

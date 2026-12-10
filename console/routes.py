@@ -5,10 +5,14 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+import pyarrow as pa
+import pyarrow.csv  # noqa: F401 — binds pa.csv
+import pyarrow.json  # noqa: F401 — binds pa.json
+import pyarrow.ipc
+from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from console import appsettings, config, registry, runner, secretsio
+from console import appsettings, config, extractfiles, registry, runner, secretsio
 
 router = APIRouter()
 
@@ -206,6 +210,63 @@ def tenant_cancel(request: Request, slug: str):
     except runner.RunError as e:
         return _redirect(f"/tenants/{slug}", e.reason)
     return _redirect(f"/tenants/{slug}")
+
+
+@router.get("/tenants/{slug}/files")
+def tenant_files(request: Request, slug: str):
+    tenant = _tenant_or_404(request, slug)
+    extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    return _templates(request).TemplateResponse(
+        request,
+        "files.html",
+        {"tenant": tenant, "files": extractfiles.discover_files(tables_dir)},
+    )
+
+
+@router.get("/tenants/{slug}/files/view")
+def tenant_file_view(request: Request, slug: str, file: str = Query(default="")):
+    tenant = _tenant_or_404(request, slug)
+    extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    if extractfiles.resolve_extract_file(tables_dir, file) is None:
+        raise HTTPException(status_code=404, detail=f"unknown extract file: {file}")
+    data_url = f"/tenants/{slug}/files/data?file={urllib.parse.quote(file, safe='')}"
+    return _templates(request).TemplateResponse(
+        request,
+        "viewer.html",
+        {"tenant": tenant, "file": file, "data_url": data_url},
+    )
+
+
+@router.get("/tenants/{slug}/files/data")
+def tenant_file_data(request: Request, slug: str, file: str = Query(...)):
+    _tenant_or_404(request, slug)
+    extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    path = extractfiles.resolve_extract_file(tables_dir, file)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"unknown extract file: {file}")
+    if path.suffix == ".jsonl":
+        table = pa.json.read_json(path)
+    else:
+        table = pa.csv.read_csv(path)
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
+    return Response(
+        content=sink.getvalue().to_pybytes(),
+        media_type="application/vnd.apache.arrow.file",
+    )
+
+
+@router.get("/files-static/{name:path}")
+def files_static(name: str):
+    root = (config.CONSOLE_DIR / "static" / "perspective").resolve()
+    candidate = (root / name).resolve()
+    if not candidate.is_relative_to(root) or not candidate.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(candidate)
 
 
 @router.get("/settings")
