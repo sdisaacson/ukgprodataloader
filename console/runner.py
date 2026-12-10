@@ -251,7 +251,7 @@ def start_run(
             "DLT_HOME": str(tenant_dir),
             "PYTHONPATH": str(repo_root),
         } | date_env
-        command = cmd or DEFAULT_CMD or [str(venv_python), str(repo_root / "ukg_extracts_pipeline.py")]
+        command = cmd or DEFAULT_CMD or [str(venv_python), str(repo_root / "ukg_extract_pipeline_dashboard.py")]
 
         try:
             with (tenant_dir / LOG_FILE).open("w") as log_fh:  # truncate run.log at launch

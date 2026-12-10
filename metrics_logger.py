@@ -67,9 +67,7 @@ def save_metrics_to_sqlite(rows: list[dict], db_path: str = "pipeline_metrics.sq
     if not rows:
         return
 
-      
-
-with sqlite3.connect(db_path, timeout=10.0) as conn:
+    with sqlite3.connect(db_path, timeout=10.0) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
 
         conn.execute("""

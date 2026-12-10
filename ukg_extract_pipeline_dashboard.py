@@ -15,30 +15,43 @@ Files land under {bucket_url}/ukg_extracts/ (see .dlt/config.toml).
 Credentials come from .dlt/secrets.toml via dlt.secrets (UKG_* keys) — never
 read directly. Values are never printed or logged.
 
+API contract (validated against the live tenant):
+- company_pay_statements filters in the POST json body: payGroup (NOT
+  companyId — a wrong companyId silently returns an empty list) +
+  startDate/endDate; pagination via `page` in the body (no Link header),
+  per_Page = size, pagesCount inert
+- paygroup_payperiods paginates via the Link response header (rel="next")
+- Auth: Authorization: Basic (service account) + us-customer-api-key and
+  us-client-id tenant headers
+- company_pay_statements response: top-level json array; `payidentifier`
+  is unique
+
 Usage:
-    uv run python ukg_extracts_pipeline.py                      # all stages
+    uv run python ukg_extract_pipeline_dashboard.py             # all stages
     # smoke test (fast stages only):
-    # import ukg_extracts_pipeline as x
+    # import ukg_extract_pipeline_dashboard as x
     # x.load_all(stages=["paygroup_payperiods", "company_pay_statements"])
 """
 
-from typing import Any, Iterator, Optional, Sequence
 import csv
 import json
+from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import dlt
 from dlt.common.pendulum import pendulum
 from dlt.sources.helpers.rest_client import RESTClient
 from dlt.sources.helpers.rest_client.auth import HttpBasicAuth
-from dlt.sources.helpers.rest_client.paginators import HeaderLinkPaginator
+from dlt.sources.helpers.rest_client.paginators import BasePaginator, HeaderLinkPaginator
+from dlt.sources.rest_api.config_setup import register_paginator
+from requests import Request, Response
 
-from ukg_pipeline import JsonBodyPagePaginator, decimalize_money
-from metrics_logger import record_pipeline_metrics  # Assuming you save the code above as metrics_logger.py
+from metrics_logger import record_pipeline_metrics
 
 UKG_DATE_FMT = "%Y-%m-%dT%H:%M:%S.000Z"
-BASE_URL = "https://servicet.ultipro.com"
+BASE_URL = "https://servicet.ultipro.com"  # default tenant; UKG_BASE_URL overrides
 
 # in-range window + cross-stage lookups, populated by earlier stages in the
 # same process (load_all runs stages sequentially)
@@ -46,7 +59,145 @@ _RANGE: dict = {}
 _CACHE: dict = {}
 
 
-def _secret_or_none(key: str) -> Optional[str]:
+# ---------------------------------------------------------------------------
+# REST helpers: POST-body paginator + money decimalization (self-contained)
+# ---------------------------------------------------------------------------
+
+
+class JsonBodyPagePaginator(BasePaginator):
+    """Paginates by incrementing a `page` field inside the POST json body.
+
+    Stops when a page comes back short (< the requested per_Page) or empty.
+    """
+
+    def __init__(self, page_key: str = "page", per_page_key: str = "per_Page") -> None:
+        super().__init__()
+        self.page_key = page_key
+        self.per_page_key = per_page_key
+        self.current_page = 0
+        self.page_size: int | None = None
+
+    def init_request(self, request: Request) -> None:
+        if isinstance(request.json, dict):
+            self.page_size = request.json.get(self.per_page_key)
+
+    def update_state(self, response: Response, data: list[Any] | None = None) -> None:
+        rows = data if data is not None else response.json()
+        count = len(rows) if isinstance(rows, list) else 0
+        self.current_page += 1
+        # full page -> maybe more; short/empty page -> done
+        self._has_next_page = count >= (self.page_size or 1)
+
+    def update_request(self, request: Request) -> None:
+        if isinstance(request.json, dict):
+            request.json = {
+                **request.json,
+                self.page_key: self.current_page + 1,
+            }
+
+
+register_paginator("json_body_page", JsonBodyPagePaginator)
+
+# money fields found at parent or nested level; converted to Decimal so dlt
+# infers exact decimal instead of double (never keep money in float)
+MONEY_FIELDS = frozenset(
+    {
+        # nested (earnings, deductions, taxes, netpay, accruals)
+        "amount",
+        "amountytd",
+        "amountcurrent",
+        "balance",
+        "basisamount",
+        "employeeamount",
+        "employeeamountytd",
+        "employeramount",
+        "employeramountytd",
+        "payrate",
+        # parent level
+        "grosswagescurrent",
+        "grosswagesytd",
+        "netpaycurrent",
+        "netpayytd",
+        "deductionscurrent",
+        "deductionsytd",
+        "taxescurrent",
+        "taxesytd",
+        "federaltaxablewagescurrent",
+        "federaltaxablewagesytd",
+        # API key has odd casing; normalized variant covered too
+        "federaladditionalamountWithheld",
+        "federaladditionalamount_withheld",
+        # personnel/v1/employee-employment-details (camelCase keys)
+        "annualSalary",
+        "hourlyPayRate",
+        # personnel/v1/employee-job-history-details
+        "otherRate1",
+        "otherRate2",
+        "otherRate3",
+        "otherRate4",
+        "periodPayRate",
+        "piecePayRate",
+        "weeklyPayRate",
+        "percentChange",
+        # personnel/v1/compensation-details
+        "avgPayRateCurPer",
+        "payPeriodPayRate",
+        "totalAnnSalary",
+        # payroll/v1/pay-register (check level)
+        "checkAmount",
+        "directDepositAmount",
+        "netAmount",
+        "suiGross",
+        "totalDeductionAmount",
+        "totalEarningsAmount",
+        "totalShiftAmount",
+        "totalTaxAmount",
+        # payroll/v1/payroll-deductions-history
+        "benefitAmount",
+        "currentArrearsAmount",
+        "customAmount1",
+        "customAmount2",
+        "deductionCalculationBasisAmt",
+        "deferredCompensationCap",
+        "deferredCompensationRegularCap",
+        "employeeCurrentAmount",
+        "employeeGoalAmount",
+        "employeeGoalToDateAmount",
+        "employeeOriginalAmount",
+        "employerCurrentAmount",
+        "employeeCalculationRateOrPercent",
+        "employerCalculationRateOrPercent",
+        "wageGarnishmentAdditionalArrearageAmount",
+        "wageGarnishmentAmountExempt",
+        "wageGarnishmentAmountExemptFromLevy",
+        "wageGarnishmentAmountExemtFromGarn",
+        "wageGarnishmentAmountSubjectToCS",
+        "wageGarnishmentAmountSubjectToGarnishment",
+        "wageGarnishmentDisposableIncome",
+        "yearToDateDeferredCompensationCombinedAmount",
+    }
+)
+
+
+def decimalize_money(item: dict) -> dict:
+    """Map step: convert every money field (any depth) to Decimal."""
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {
+                k: Decimal(str(v))
+                if (k in MONEY_FIELDS and isinstance(v, (int, float)))
+                else walk(v)
+                for k, v in node.items()
+            }
+        if isinstance(node, list):
+            return [walk(x) for x in node]
+        return node
+
+    return walk(item)
+
+
+def _secret_or_none(key: str) -> str | None:
     try:
         return dlt.secrets[key]
     except Exception:
@@ -67,7 +218,7 @@ def _range() -> tuple:
 def _client() -> RESTClient:
     """RESTClient with the tenant headers + Basic auth from secrets."""
     return RESTClient(
-        base_url=BASE_URL,
+        base_url=_secret_or_none("UKG_BASE_URL") or BASE_URL,
         headers={
             "us-customer-api-key": dlt.secrets["UKG_API_KEY"],
             "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
@@ -235,9 +386,7 @@ def _per_employee(path: str, id_param: str):
         raise RuntimeError("run stage pay_register first")
     client = _client()
     for employee_id in sorted(employee_ids):
-        yield from _fetch_all(
-            client, path, {id_param: employee_id, "per_Page": 500}
-        )
+        yield from _fetch_all(client, path, {id_param: employee_id, "per_Page": 500})
 
 
 @dlt.resource(
@@ -312,9 +461,7 @@ def _consolidate_table(table: str, fmt: str) -> None:
     so the merged file uses the union of all parts' columns in order.
     """
     table_dir = _extract_root() / DATASET / table
-    parts = sorted(
-        p for p in table_dir.glob(f"*.{fmt}") if p.name != f"{table}.{fmt}"
-    )
+    parts = sorted(p for p in table_dir.glob(f"*.{fmt}") if p.name != f"{table}.{fmt}")
     if not parts:
         return
     merged = table_dir / f"{table}.{fmt}"
@@ -340,10 +487,10 @@ def _consolidate_table(table: str, fmt: str) -> None:
                 out.write(part.read_text())
     for part in parts:
         part.unlink()
-    print(f"consolidated {table} -> {merged.name}", flush=True)  # noqa: T201
+    print(f"consolidated {table} -> {merged.name}", flush=True)
 
 
-def consolidate_all(stages: Optional[Sequence[str]] = None) -> None:
+def consolidate_all(stages: Sequence[str] | None = None) -> None:
     """Consolidate existing part files (any past run) into one file per table."""
     for name, fmt in STAGES:
         if stages is None or name in stages:
@@ -379,9 +526,9 @@ STAGE_FUNCS = {
 
 
 def load_all(
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    stages: Optional[Sequence[str]] = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    stages: Sequence[str] | None = None,
     progress: bool = False,
 ) -> None:
     """Run extract stages sequentially, writing CSV/JSONL to data_extracts/.
@@ -394,9 +541,7 @@ def load_all(
         progress: Show progress logs (useful for long runs).
     """
     if start_date or end_date:
-        _RANGE["start"] = pendulum.parse(
-            start_date or _secret_or_none("START_DATE")
-        )
+        _RANGE["start"] = pendulum.parse(start_date or _secret_or_none("START_DATE"))
         _RANGE["end"] = pendulum.parse(end_date or _secret_or_none("END_DATE"))
 
     pipeline = dlt.pipeline(
@@ -406,17 +551,13 @@ def load_all(
         progress="log" if progress else None,
     )
 
-    selected = [
-        (name, fmt)
-        for name, fmt in STAGES
-        if stages is None or name in stages
-    ]
+    selected = [(name, fmt) for name, fmt in STAGES if stages is None or name in stages]
     for name, fmt in selected:
-        print(f"=== stage: {name} -> {fmt}", flush=True)  # noqa: T201
+        print(f"=== stage: {name} -> {fmt}", flush=True)
         info = None
         try:
             info = pipeline.run(STAGE_FUNCS[name](), loader_file_format=fmt)
-            print(info, flush=True)  # noqa: T201
+            print(info, flush=True)
             _consolidate_table(name, fmt)
         finally:
             record_pipeline_metrics(pipeline, info, stage_name=name)
