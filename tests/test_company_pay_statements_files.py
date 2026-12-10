@@ -192,3 +192,55 @@ def test_metric_rows_flag_failure():
     )
     assert all(r["has_exception"] == 1 for r in rows)
     assert any(r["exception"] == "upstream 500" for r in rows)
+
+
+def test_consolidate_skips_pay_statements_and_keeps_the_pages(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
+    table_dir = tmp_path / "ukg_extracts" / "company_pay_statements"
+    table_dir.mkdir(parents=True)
+    pages = [
+        table_dir / "company_pay_statements.00001.SALW.p0001.jsonl",
+        table_dir / "company_pay_statements.00002.SALW.p0002.jsonl",
+    ]
+    for page in pages:
+        page.write_text('{"a":1}\n', encoding="utf-8")
+
+    m.consolidate_all(stages=["company_pay_statements"])
+
+    # not merged into one file, and critically not unlinked
+    assert sorted(p.name for p in table_dir.glob("*")) == sorted(p.name for p in pages)
+
+
+def test_load_all_dispatches_stage_two_without_pipeline_run(monkeypatch):
+    seen = {}
+
+    def fake_runner(*, progress=False):
+        seen["progress"] = progress
+        return {"pages": 2, "rows": 10, "bytes": 100}
+
+    monkeypatch.setitem(m.DIRECT_STAGE_FUNCS, "company_pay_statements", fake_runner)
+    monkeypatch.setattr(m.dlt, "pipeline", lambda **kwargs: object())
+    monkeypatch.setattr(
+        m, "save_metrics_to_sqlite", lambda rows, db_path=None: seen.setdefault("rows", rows)
+    )
+
+    m.load_all(stages=["company_pay_statements"])
+
+    assert seen["progress"] is False
+    assert seen["rows"]  # metrics were recorded for the direct stage
+
+
+def test_direct_stage_records_failure_metrics_and_reraises(monkeypatch):
+    seen = {}
+
+    def boom(*, progress=False):
+        raise RuntimeError("upstream 500")
+
+    monkeypatch.setitem(m.DIRECT_STAGE_FUNCS, "company_pay_statements", boom)
+    monkeypatch.setattr(
+        m, "save_metrics_to_sqlite", lambda rows, db_path=None: seen.setdefault("rows", rows)
+    )
+
+    with pytest.raises(RuntimeError, match="upstream 500"):
+        m._run_direct_stage("company_pay_statements")
+    assert any(r["has_exception"] == 1 for r in seen["rows"])

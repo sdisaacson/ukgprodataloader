@@ -3,7 +3,7 @@
 Runs stages strictly in dependency order (per extract spec):
 
 1. paygroup_payperiods          full pull; collects in-range pay dates + pay groups
-2. company_pay_statements       one POST per pay group from stage 1  -> JSONL
+2. company_pay_statements  one POST per pay group -> one NDJSON file per page
 3. pay_register                 one GET per in-range pay date; collects employee IDs
 5. payroll_deductions_history   one GET per in-range pay date
 6. employee_employment_details  one GET per employee ID from stage 3
@@ -11,7 +11,7 @@ Runs stages strictly in dependency order (per extract spec):
 8. employee_compensation_details one GET per employee ID
 9. person_details               one GET per employee ID
 
-Files land under {bucket_url}/ukg_extracts/ (see .dlt/config.toml).
+Files land under {bucket_url}/ukg_extracts/ (see .dlt/config.toml); company_pay_statements writes one file per API page.
 Credentials come from .dlt/secrets.toml via dlt.secrets (UKG_* keys) — never
 read directly. Values are never printed or logged.
 
@@ -36,7 +36,7 @@ Usage:
 import csv
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -480,6 +480,42 @@ def _pay_statement_metric_rows(
     return [extract, load_job]
 
 
+# stage 2 bypasses pipeline.run(): the runner writes its NDJSON pages itself
+# and dlt's trace still belongs to the previous stage, so it records its own
+# metrics and consolidation must never merge (and unlink) its page files
+DIRECT_STAGES: frozenset[str] = frozenset({"company_pay_statements"})
+
+DIRECT_STAGE_FUNCS: dict[str, Callable[..., dict]] = {
+    "company_pay_statements": _run_company_pay_statements,
+}
+
+
+def _run_direct_stage(
+    name: str, *, progress: bool = False, db_path: str = "pipeline_metrics.sqlite"
+) -> None:
+    """Run a direct stage and record its own metric rows, then re-raise failures."""
+    start = pendulum.now("UTC")
+    try:
+        summary = DIRECT_STAGE_FUNCS[name](progress=progress)
+    except Exception as exc:
+        elapsed = (pendulum.now("UTC") - start).total_seconds()
+        save_metrics_to_sqlite(
+            _pay_statement_metric_rows(
+                {"pages": 0, "rows": 0, "bytes": 0},
+                duration_sec=elapsed,
+                failed=True,
+                exception=str(exc),
+            ),
+            db_path=db_path,
+        )
+        raise
+    elapsed = (pendulum.now("UTC") - start).total_seconds()
+    save_metrics_to_sqlite(
+        _pay_statement_metric_rows(summary, duration_sec=elapsed),
+        db_path=db_path,
+    )
+
+
 # ---------------------------------------------------------------------------
 # stages 3 + 5
 # ---------------------------------------------------------------------------
@@ -607,6 +643,10 @@ def _consolidate_table(table: str, fmt: str) -> None:
     CSV parts may carry different headers (columns discovered mid-extract),
     so the merged file uses the union of all parts' columns in order.
     """
+    if table in DIRECT_STAGES:
+        # direct stages keep their per-page files: the *.jsonl glob would
+        # concatenate every page into one file and unlink the pages
+        return
     table_dir = _extract_root() / DATASET / table
     parts = sorted(p for p in table_dir.glob(f"*.{fmt}") if p.name != f"{table}.{fmt}")
     if not parts:
@@ -701,6 +741,11 @@ def load_all(
     selected = [(name, fmt) for name, fmt in STAGES if stages is None or name in stages]
     for name, fmt in selected:
         print(f"=== stage: {name} -> {fmt}", flush=True)
+        if name in DIRECT_STAGES:
+            # bypass pipeline.run() and the dlt-trace metrics entirely: the
+            # runner writes its own pages and records its own metrics
+            _run_direct_stage(name, progress=progress)
+            continue
         info = None
         try:
             info = pipeline.run(STAGE_FUNCS[name](), loader_file_format=fmt)
