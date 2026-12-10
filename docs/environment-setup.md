@@ -116,7 +116,29 @@ notably `company_pay_statements/` now holds one NDJSON file per API page, ordere
 - **Dashboard:** `uv run marimo edit metrics_dashboard.py` — reads the working-directory
   metrics DB. Run it from a directory that has one.
 
-## 8. Gotchas learned the hard way
+## 8. Running in Docker/Podman (alternative to §4–§6)
+
+Instead of installing uv on the host, run the console as a container:
+
+```bash
+CONSOLE_PASSWORD=choose-a-strong-password podman compose up -d   # or: docker compose up -d
+# console on http://127.0.0.1:8000 (host-side publish is loopback-only)
+```
+
+- The image bakes the code; **state is bind-mounted**: `./console/tenants` (tenant state,
+  secrets, run logs, metrics DBs) and `./console/extracts` (extract output) mount at the same
+  paths the app uses inside `/app`, so tenant configs need no rewriting — per-tenant
+  `bucket_url` is regenerated from the extracts root at every run start.
+- The app listens on `0.0.0.0` *inside* the container (required for published ports); the
+  compose file keeps the **host-side** publish loopback-only. Widen it deliberately if you
+  want LAN access.
+- `docker/podman stop` cannot gracefully stop a detached pipeline (SIGTERM reaches PID 1
+  only). Use the console's **Cancel** button to stop a run; `stop_grace_period: 30m` bounds
+  the damage of a hard stop mid-run.
+- Build locally: `podman build -t ukg-console .` (or docker build). Base `python:3.14-slim`,
+  uv pinned to the lock's minor.
+
+## 9. Gotchas learned the hard way
 
 - `ukg_extract_pipeline_dashboard.py` is the **only** pipeline module — `*_nb.py` copies are
   stale and two tests pin the canonical file. Never edit the copies.

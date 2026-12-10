@@ -1,0 +1,33 @@
+# UKG Extracts Console — single-operator deployment.
+#
+#   CONSOLE_PASSWORD=... podman compose up -d     (or: docker compose up -d)
+#
+# The app inside listens on 0.0.0.0 (required for published ports); the
+# host-side publish below keeps it loopback-only. Widen "127.0.0.1:8000:8000"
+# deliberately if you want LAN access.
+#
+# State is bind-mounted at the same paths the app uses inside /app, so nothing
+# in the tenant configs needs rewriting: per-tenant bucket_url is regenerated
+# from extracts_root on every run start, and everything else is repo-relative.
+
+services:
+  console:
+    build: .
+    image: ukg-console:latest
+    init: true
+    stop_grace_period: 30m
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CONSOLE_HOST: 0.0.0.0
+      CONSOLE_PORT: "8000"
+      # Pass at the shell or via an env file: CONSOLE_PASSWORD=... podman compose up -d
+      CONSOLE_PASSWORD: ${CONSOLE_PASSWORD:?set CONSOLE_PASSWORD in the environment}
+    volumes:
+      - ./console/tenants:/app/console/tenants
+      - ./console/extracts:/app/console/extracts
+      # Optional: add settings.json only if the file exists on the host —
+      # mounting a missing path makes the engine create a directory there and
+      # the app crashes at boot. Absent file = built-in defaults, which are
+      # repo-relative (extracts at /app/console/extracts) and just work.
+      # - ./console/settings.json:/app/console/settings.json

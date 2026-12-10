@@ -4,13 +4,11 @@ The console (`uv run python -m console`, default `127.0.0.1:8000`) is a FastAPI 
 surface is **HTML pages driven by URL-encoded form POSTs** (redirect-after-post), not a JSON
 API. This document is the human-readable contract.
 
-**Note on the auto-generated schema:** FastAPI also mounts `/openapi.json`, `/docs`, and
-`/redoc` — and these are **reachable without authentication** (FastAPI adds them as raw routes
-outside the app's auth dependency). They expose only route paths, shapes, and form-field names
-— no secrets and no tenant data. They exist because the constructor does not disable them;
-pass `openapi_url=None, docs_url=None, redoc_url=None` to `FastAPI(...)` in
-`console/app.py` if that exposure is ever unwanted (worth doing before binding
-`CONSOLE_HOST` to anything but localhost).
+**No auto-generated schema.** FastAPI's `/openapi.json`, `/docs`, and `/redoc` are mounted as
+raw routes outside the app's auth dependency, so the console disables them
+(`openapi_url/docs_url/redoc_url = None` in `console/app.py`, pinned by
+`test_docs_and_openapi_are_disabled`). There is no machine-readable schema by design; this
+document is the contract.
 
 Last verified against `main` 2026-12-10.
 

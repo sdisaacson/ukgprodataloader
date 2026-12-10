@@ -1,0 +1,25 @@
+# Keep the image to code + dependency manifests; everything the app mutates
+# is mounted, not baked.
+.git
+.superpowers
+.venv
+__pycache__
+**/__pycache__
+.pytest_cache
+
+# state — mounted volumes, never baked
+.dlt
+console/tenants
+console/extracts
+console/.password
+console/settings.json
+pipeline_metrics.sqlite*
+ukg_extracts
+data_extracts
+
+# local only
+.envrc
+graphify-out
+docs
+tests
+*.md
