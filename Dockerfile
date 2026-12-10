@@ -17,6 +17,9 @@ RUN uv sync --frozen --no-dev
 
 COPY . .
 
+# Self-hosted Perspective viewer assets (pinned npm tarballs).
+RUN bash scripts/fetch_perspective_assets.sh
+
 # Console state (tenants, secrets, run logs, metrics DBs) and the extracts
 # bucket are expected as mounts at these paths — see compose.yaml.
 ENV CONSOLE_HOST=0.0.0.0 \
