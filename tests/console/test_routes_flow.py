@@ -264,3 +264,11 @@ def test_tenant_page_without_metrics_db_renders(client):
     assert page.status_code == 200
     assert "stages done" not in page.text
     assert "Log tail" not in page.text
+
+
+def test_docs_and_openapi_are_disabled(client):
+    """FastAPI's schema routes sit outside the auth dependency; the console
+    must not mount them at all (they would be reachable unauthenticated)."""
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
+    assert client.get("/redoc").status_code == 404

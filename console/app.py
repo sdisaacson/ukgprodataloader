@@ -22,6 +22,11 @@ def create_app(
     app = FastAPI(
         title="UKG Extracts Console",
         dependencies=[Depends(auth.require_auth)],
+        # FastAPI mounts the schema routes outside the auth dependency, so they
+        # would be reachable unauthenticated; the console does not serve them.
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
     )
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
