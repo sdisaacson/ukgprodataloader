@@ -49,3 +49,30 @@ def test_stringify_top_level_money_passes_through_none_and_strings():
     out = m._stringify_top_level_money(row)
     assert out["grosswagesytd"] is None
     assert out["netpayytd"] == "1234.50"
+
+
+def test_write_page_writes_compact_one_object_per_line(tmp_path):
+    rows = [{"a": 1}, {"b": "x"}]
+    name = "company_pay_statements.00001.SALW.p0001.jsonl"
+    size = m._write_page(tmp_path, name, rows)
+    written = tmp_path / name
+    # compact separators, one JSON object per line, trailing newline
+    assert written.read_text(encoding="utf-8") == '{"a":1}\n{"b":"x"}\n'
+    assert size == written.stat().st_size
+
+
+def test_clear_removes_pages_and_legacy_consolidated_file(tmp_path):
+    page = tmp_path / "company_pay_statements.00001.SALW.p0001.jsonl"
+    legacy = tmp_path / "company_pay_statements.jsonl"
+    keep = tmp_path / "pay_register.csv"
+    for path in (page, legacy, keep):
+        path.write_text("x", encoding="utf-8")
+
+    assert m._clear_pay_statement_files(tmp_path) == 2
+    assert not page.exists()
+    assert not legacy.exists()   # the glob alone would NOT match this name
+    assert keep.exists()
+
+
+def test_clear_tolerates_a_missing_directory(tmp_path):
+    assert m._clear_pay_statement_files(tmp_path / "nope") == 0

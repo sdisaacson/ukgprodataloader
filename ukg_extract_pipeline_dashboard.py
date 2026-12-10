@@ -329,6 +329,28 @@ def _stringify_top_level_money(row: dict) -> dict:
     }
 
 
+def _write_page(table_dir: Path, filename: str, rows: list[dict]) -> int:
+    """Write one NDJSON page file; return its size in bytes."""
+    page_path = table_dir / filename
+    with open(page_path, "w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
+    return page_path.stat().st_size
+
+
+def _clear_pay_statement_files(table_dir: Path) -> int:
+    """Remove stale pay-statement pages plus the legacy consolidated file."""
+    if not table_dir.is_dir():
+        return 0
+    stale = list(table_dir.glob("company_pay_statements.*.jsonl"))
+    legacy = table_dir / "company_pay_statements.jsonl"
+    if legacy.exists():
+        stale.append(legacy)
+    for path in stale:
+        path.unlink()
+    return len(stale)
+
+
 @dlt.resource(
     name="company_pay_statements",
     write_disposition="replace",
