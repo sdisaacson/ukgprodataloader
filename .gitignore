@@ -24,6 +24,7 @@ notebooks/
 .mcp.json
 graphify-out/
 pipeline_metrics.sqlite
+pipeline_metrics.sqlite-*
 .envrc
 # Git repository
 .git/
