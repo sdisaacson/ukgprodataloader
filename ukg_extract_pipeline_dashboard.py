@@ -410,6 +410,7 @@ def _run_company_pay_statements(*, progress: bool = False) -> dict:
             "per_Page": 500,
             "pagesCount": 1,
         }
+        group_pages = group_rows = group_bytes = 0
         page_number = 0
         for page in client.paginate(
             "payroll/v1/companies/pay-statements",
@@ -428,11 +429,22 @@ def _run_company_pay_statements(*, progress: bool = False) -> dict:
             pages_written += 1
             rows_written += len(rows)
             bytes_written += size
+            group_pages += 1
+            group_rows += len(rows)
+            group_bytes += size
             if progress:
                 print(
                     f"company_pay_statements {pay_group} p{page_number}: "
-                    f"{len(rows)} rows, {size} bytes"
+                    f"{len(rows)} rows, {size} bytes",
+                    flush=True,
                 )
+        # unconditional: the production console runs with progress=False, and a
+        # multi-hour pull must still show one line per pay group in its log tail
+        print(
+            f"company_pay_statements {pay_group}: done, "
+            f"{group_pages} pages, {group_rows} rows, {group_bytes} bytes",
+            flush=True,
+        )
     return {"pages": pages_written, "rows": rows_written, "bytes": bytes_written}
 
 
@@ -475,7 +487,7 @@ def _pay_statement_metric_rows(
     extract = _row("extract")
     extract["total_rows"] = summary["rows"]
     load_job = _row("load_job:company_pay_statements")
-    load_job["job_state"] = "loaded"
+    load_job["job_state"] = "failed" if failed else "loaded"
     load_job["file_size_bytes"] = summary["bytes"]
     return [extract, load_job]
 
@@ -483,11 +495,13 @@ def _pay_statement_metric_rows(
 # stage 2 bypasses pipeline.run(): the runner writes its NDJSON pages itself
 # and dlt's trace still belongs to the previous stage, so it records its own
 # metrics and consolidation must never merge (and unlink) its page files
-DIRECT_STAGES: frozenset[str] = frozenset({"company_pay_statements"})
-
 DIRECT_STAGE_FUNCS: dict[str, Callable[..., dict]] = {
     "company_pay_statements": _run_company_pay_statements,
 }
+
+# derived from the registry above so a future direct stage cannot be added to
+# one and forgotten in the other
+DIRECT_STAGES: frozenset[str] = frozenset(DIRECT_STAGE_FUNCS)
 
 
 def _run_direct_stage(
@@ -499,15 +513,18 @@ def _run_direct_stage(
         summary = DIRECT_STAGE_FUNCS[name](progress=progress)
     except Exception as exc:
         elapsed = (pendulum.now("UTC") - start).total_seconds()
-        save_metrics_to_sqlite(
-            _pay_statement_metric_rows(
-                {"pages": 0, "rows": 0, "bytes": 0},
-                duration_sec=elapsed,
-                failed=True,
-                exception=str(exc),
-            ),
-            db_path=db_path,
-        )
+        try:
+            save_metrics_to_sqlite(
+                _pay_statement_metric_rows(
+                    {"pages": 0, "rows": 0, "bytes": 0},
+                    duration_sec=elapsed,
+                    failed=True,
+                    exception=str(exc),
+                ),
+                db_path=db_path,
+            )
+        except Exception:
+            pass  # a metrics failure must never mask the upstream failure
         raise
     elapsed = (pendulum.now("UTC") - start).total_seconds()
     save_metrics_to_sqlite(

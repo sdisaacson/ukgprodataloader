@@ -1,5 +1,6 @@
 """Stage 2 direct writer: filenames, money types by depth, filesystem safety."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,27 @@ def test_write_page_writes_compact_one_object_per_line(tmp_path):
     # compact separators, one JSON object per line, trailing newline
     assert written.read_text(encoding="utf-8") == '{"a":1}\n{"b":"x"}\n'
     assert size == written.stat().st_size
+
+
+def test_file_roundtrip_top_level_money_string_nested_money_number(tmp_path):
+    """Spec: top-level money serializes as a string, nested money as a number."""
+    row = {
+        "grosswagescurrent": 5026.2,
+        "accruals": [{"amountcurrent": 5.76}],
+        "city": "Toronto",
+    }
+    name = "company_pay_statements.00001.SALW.p0001.jsonl"
+    m._write_page(tmp_path, name, [m._stringify_top_level_money(row)])
+
+    lines = (tmp_path / name).read_text(encoding="utf-8").splitlines()
+    parsed = json.loads(lines[0])
+    assert isinstance(parsed["grosswagescurrent"], str)
+    assert parsed["grosswagescurrent"] == "5026.2"
+    # the nested array must survive as a real list, not an escaped string
+    assert isinstance(parsed["accruals"], list)
+    assert isinstance(parsed["accruals"][0]["amountcurrent"], float)
+    assert parsed["accruals"][0]["amountcurrent"] == 5.76
+    assert parsed["city"] == "Toronto"
 
 
 def test_clear_removes_pages_and_legacy_consolidated_file(tmp_path):
@@ -136,6 +158,27 @@ def test_trailing_empty_page_writes_no_file_and_leaves_no_gap(tmp_path, monkeypa
     assert summary["pages"] == 2
 
 
+def test_shorter_rerun_leaves_no_stale_page_files(tmp_path, monkeypatch):
+    """Spec: a rerun that produces fewer pages removes the stale page files."""
+    client, table_dir = _stage_two_env(
+        monkeypatch,
+        tmp_path,
+        {"SALW": [[{"grosswagescurrent": 1.5}], [{"grosswagescurrent": 2.5}]]},
+    )
+    m._run_company_pay_statements()
+    stale = table_dir / "company_pay_statements.00002.SALW.p0002.jsonl"
+    assert stale.exists()
+
+    client.pages_by_group = {"SALW": [[{"grosswagescurrent": 3.5}]]}
+    summary = m._run_company_pay_statements()
+
+    # only the fresh single page survives, resequenced from 00001
+    assert sorted(p.name for p in table_dir.glob("*.jsonl")) == [
+        "company_pay_statements.00001.SALW.p0001.jsonl"
+    ]
+    assert summary["pages"] == 1
+
+
 def test_missing_pay_groups_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
     monkeypatch.setitem(m._CACHE, "pay_groups", None)
@@ -192,6 +235,14 @@ def test_metric_rows_flag_failure():
     )
     assert all(r["has_exception"] == 1 for r in rows)
     assert any(r["exception"] == "upstream 500" for r in rows)
+    # a failed run must not claim its load job reached "loaded"
+    load_rows = [r for r in rows if r["step"].startswith("load_job:")]
+    assert all(r["job_state"] == "failed" for r in load_rows)
+
+    # the non-failed case keeps job_state "loaded"
+    ok_rows = m._pay_statement_metric_rows({"pages": 1, "rows": 2, "bytes": 3}, duration_sec=1.0)
+    ok_load_rows = [r for r in ok_rows if r["step"].startswith("load_job:")]
+    assert all(r["job_state"] == "loaded" for r in ok_load_rows)
 
 
 def test_consolidate_skips_pay_statements_and_keeps_the_pages(tmp_path, monkeypatch):
