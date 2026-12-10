@@ -36,6 +36,10 @@ Last verified against `main` 2026-12-10.
 | POST | `/tenants/new` | yes | create tenant + write its secrets |
 | GET | `/tenants/{slug}` | yes | tenant page: status, milestones, run + settings forms |
 | GET | `/metrics` | session | live marimo metrics dashboard; `?tenant=<slug>` selects the tenant's metrics DB |
+| GET | `/tenants/{slug}/files` | yes | completed extract files (stage CSVs + pay-statement pages) grouped by table |
+| GET | `/tenants/{slug}/files/view` | yes | Perspective WASM grid page for one file (`?file=<table>/<name>`) |
+| GET | `/tenants/{slug}/files/data` | yes | that file as Arrow IPC bytes (`?file=`, required) |
+| GET | `/files-static/{name}` | yes | self-hosted Perspective viewer assets (pinned 5.12.0) |
 | POST | `/tenants/{slug}/settings` | yes | update display name / base URL / credentials |
 | POST | `/tenants/{slug}/run` | yes | start a pipeline run |
 | POST | `/tenants/{slug}/cancel` | yes | cancel a running pipeline |
@@ -114,6 +118,17 @@ requests without a session → `302 /login`; websocket upgrades without a valid 
 connection refused. `?tenant=` selects that tenant's metrics DB (invalid/absent slug falls back
 to the working-directory DB — direct-run/dev mode); a tenant whose DB doesn't exist yet renders
 a "no metrics database yet" note instead of an error. Each tenant page links here.
+
+### `GET /tenants/{slug}/files`, `.../files/view`, `.../files/data`
+
+Completed-extract browsing. The listing shows only "just completed data" — each table's
+consolidated `*.csv` and the `company_pay_statements/*.jsonl` page files (lexical order equals
+request order); dlt metadata dirs (`_dlt_*`, `init`) are never listed or served.
+`.../files/data?file=<table>/<name>` converts the file to Arrow IPC
+(`application/vnd.apache.arrow.file`) via pyarrow for the browser-side Perspective grid
+(`@perspective-dev/viewer`, self-hosted under `/files-static/`). One file per grid load; the
+`?file=` id resolves strictly inside the tenant's extract dir — anything else is `404`.
+Unknown slug → `404` before the filesystem is touched.
 
 ## Run lifecycle guarantees
 
