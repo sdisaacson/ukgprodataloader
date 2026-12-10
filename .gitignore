@@ -213,9 +213,6 @@ marimo/_lsp/
 
 # UKG extracts console: runtime state and secrets are never committable
 console/tenants/
-console/settings.json
-console/extracts/
-console/.password
 
 # operator runtime artifacts: metrics db, generated validation output,
 # LibreOffice locks, stray root dlt config (dlt reads .dlt/ and ~/.dlt/ only)
