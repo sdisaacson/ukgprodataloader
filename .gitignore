@@ -219,3 +219,7 @@ console/.password
 datachecks/validation_results.txt
 datachecks/.~lock.*
 /config.toml
+
+#scott stuff
+graphify-out/
+.envrc/
