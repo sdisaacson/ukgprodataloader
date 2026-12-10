@@ -35,6 +35,7 @@ Usage:
 
 import csv
 import json
+import re
 from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -308,6 +309,24 @@ def paygroup_payperiods() -> Iterator[dict]:
 # ---------------------------------------------------------------------------
 # stage 2
 # ---------------------------------------------------------------------------
+
+_SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _pay_group_slug(pay_group: str) -> str:
+    slug = _SLUG_UNSAFE.sub("_", str(pay_group)).lstrip(".")
+    return slug or "_"
+
+
+def _page_filename(sequence: int, pay_group: str, page: int) -> str:
+    return f"company_pay_statements.{sequence:05d}.{_pay_group_slug(pay_group)}.p{page:04d}.jsonl"
+
+
+def _stringify_top_level_money(row: dict) -> dict:
+    return {
+        k: (str(v) if k in MONEY_FIELDS and isinstance(v, (int, float)) else v)
+        for k, v in row.items()
+    }
 
 
 @dlt.resource(
