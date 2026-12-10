@@ -14,7 +14,11 @@
   {%- if status.exit_code is not none %} (exit code: {{ status.exit_code }}){% endif %}
 </p>
 {% if milestones %}
-<p>{{ milestones.count }} stages done · last: {{ milestones.last_stage }} at {{ milestones.last_at }}</p>
+<p>
+  {{ milestones.count }} stages done
+  {%- if milestones.failed_stage %} · <span class="error">failed at: {{ milestones.failed_stage }}</span>{% endif %}
+  {%- if milestones.last_stage %} · last: {{ milestones.last_stage }} at {{ milestones.last_at }}{% endif %}
+</p>
 {% endif %}
 <p><a href="/metrics?tenant={{ tenant.slug }}">📊 Metrics dashboard</a></p>
 

@@ -117,13 +117,16 @@ def read_milestones(tenant_dir: Path, started: str | None) -> dict | None:
     except sqlite3.Error:
         return None
     try:
-        rows = conn.execute("SELECT DISTINCT stage_name, recorded_at FROM job_metrics").fetchall()
+        rows = conn.execute(
+            "SELECT DISTINCT stage_name, recorded_at, has_exception FROM job_metrics"
+        ).fetchall()
     except sqlite3.Error:
         return None
     finally:
         conn.close()
     seen: dict[str, datetime] = {}
-    for stage, recorded_at in rows:
+    failed: dict[str, datetime] = {}
+    for stage, recorded_at, has_exception in rows:
         if not stage:
             continue
         try:
@@ -132,12 +135,22 @@ def read_milestones(tenant_dir: Path, started: str | None) -> dict | None:
             continue
         if at.tzinfo is None:
             at = at.replace(tzinfo=timezone.utc)
-        if at >= start_dt and (stage not in seen or at > seen[stage]):
-            seen[stage] = at
-    if not seen:
+        if at < start_dt:
+            continue
+        bucket = failed if has_exception else seen
+        if stage not in bucket or at > bucket[stage]:
+            bucket[stage] = at
+    done = {s: t for s, t in seen.items() if s not in failed}
+    if not done and not failed:
         return None
-    last_stage, last_at = max(seen.items(), key=lambda kv: kv[1])
-    return {"count": len(seen), "last_stage": last_stage, "last_at": last_at.isoformat()}
+    last_stage, last_at = max(done.items(), key=lambda kv: kv[1]) if done else (None, None)
+    failed_stage = max(failed.items(), key=lambda kv: kv[1])[0] if failed else None
+    return {
+        "count": len(done),
+        "last_stage": last_stage,
+        "last_at": last_at.isoformat() if last_at else None,
+        "failed_stage": failed_stage,
+    }
 
 
 def pid_alive(pid: int | None) -> bool:

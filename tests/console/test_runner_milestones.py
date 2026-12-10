@@ -66,6 +66,26 @@ def test_window_counts_distinct_stages_and_finds_last(tmp_path):
     assert m["count"] == 3
     assert m["last_stage"] == "pay_register"
     assert m["last_at"] == _iso(now - timedelta(minutes=1))
+    assert m["failed_stage"] is None
+
+
+def test_failed_stage_is_not_counted_as_done(tmp_path):
+    """A stage whose trace rows carry has_exception=1 failed; it must surface
+    as failed_stage, never inflate the done count or become last_stage."""
+    now = datetime.now(timezone.utc)
+    rows = [
+        _row("paygroup_payperiods", _iso(now - timedelta(minutes=10))),
+        _row("pay_register", _iso(now - timedelta(minutes=8))),
+        _row("payroll_deductions_history", _iso(now - timedelta(minutes=6))),
+        # the failing stage: same stage_name, exception row only
+        {**_row("employee_employment_details", _iso(now - timedelta(minutes=2))),
+         "has_exception": 1, "exception": "run stage pay_register first"},
+    ]
+    save_metrics_to_sqlite(rows, db_path=str(tmp_path / DB))
+    m = read_milestones(tmp_path, _iso(now - timedelta(hours=1)))
+    assert m["count"] == 3
+    assert m["failed_stage"] == "employee_employment_details"
+    assert m["last_stage"] == "payroll_deductions_history"
 
 
 def test_second_run_window_hides_previous_run(tmp_path):
