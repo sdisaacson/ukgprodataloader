@@ -24,7 +24,7 @@ def _(mo, sqlite3):
 
     # ?tenant=<slug> selects a tenant's DB (console-embedded mode); absent or
     # invalid falls back to the working-directory DB (standalone mode).
-    slug = (mo.query_params.get("tenant") or "").strip()
+    slug = (mo.query_params().get("tenant") or "").strip()
     DB_PATH = resolve_metrics_db(slug)
     if not Path(DB_PATH).exists():
         mo.stop(True, mo.md(f"No metrics database yet — looked for `{DB_PATH}`."))
