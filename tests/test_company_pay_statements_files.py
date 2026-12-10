@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 import ukg_extract_pipeline_dashboard as m
 
 
@@ -76,3 +78,79 @@ def test_clear_removes_pages_and_legacy_consolidated_file(tmp_path):
 
 def test_clear_tolerates_a_missing_directory(tmp_path):
     assert m._clear_pay_statement_files(tmp_path / "nope") == 0
+
+
+class _FakeClient:
+    """Yields pre-canned pages per pay group; records the bodies it was given."""
+
+    def __init__(self, pages_by_group):
+        self.pages_by_group = pages_by_group
+        self.bodies = []
+
+    def paginate(self, path, *, method, json, paginator):
+        self.bodies.append(json)
+        yield from self.pages_by_group[json["payGroup"]]
+
+
+def _stage_two_env(monkeypatch, tmp_path, pages_by_group, pay_groups=("SALW",)):
+    """Point the runner at tmp_path and a fake client; return (client, table_dir)."""
+    client = _FakeClient(pages_by_group)
+    monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
+    monkeypatch.setattr(m, "_client", lambda: client)
+    monkeypatch.setitem(m._CACHE, "pay_groups", list(pay_groups))
+    return client, tmp_path / "ukg_extracts" / "company_pay_statements"
+
+
+def test_run_writes_one_file_per_page(tmp_path, monkeypatch):
+    _, table_dir = _stage_two_env(
+        monkeypatch,
+        tmp_path,
+        {"SALW": [[{"grosswagescurrent": 1.5}], [{"grosswagescurrent": 2.5}]]},
+    )
+    summary = m._run_company_pay_statements()
+
+    assert sorted(p.name for p in table_dir.glob("*.jsonl")) == [
+        "company_pay_statements.00001.SALW.p0001.jsonl",
+        "company_pay_statements.00002.SALW.p0002.jsonl",
+    ]
+    assert summary["pages"] == 2
+    assert summary["rows"] == 2
+    assert summary["bytes"] == sum(p.stat().st_size for p in table_dir.glob("*.jsonl"))
+
+
+def test_trailing_empty_page_writes_no_file_and_leaves_no_gap(tmp_path, monkeypatch):
+    """An exact multiple of per_Page makes the paginator probe an empty page."""
+    _, table_dir = _stage_two_env(
+        monkeypatch,
+        tmp_path,
+        {"SALW": [[{"grosswagescurrent": 1.5}], []], "RETAIL": [[{"grosswagescurrent": 9.5}]]},
+        pay_groups=("SALW", "RETAIL"),
+    )
+    summary = m._run_company_pay_statements()
+
+    # the empty page produced no file, and RETAIL continued the sequence unbroken
+    assert sorted(p.name for p in table_dir.glob("*.jsonl")) == [
+        "company_pay_statements.00001.SALW.p0001.jsonl",
+        "company_pay_statements.00002.RETAIL.p0001.jsonl",
+    ]
+    assert summary["pages"] == 2
+
+
+def test_missing_pay_groups_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
+    monkeypatch.setitem(m._CACHE, "pay_groups", None)
+    with pytest.raises(RuntimeError, match="paygroup_payperiods"):
+        m._run_company_pay_statements()
+
+
+def test_api_failure_propagates(tmp_path, monkeypatch):
+    class _Boom(_FakeClient):
+        def paginate(self, path, *, method, json, paginator):
+            raise RuntimeError("upstream 500")
+            yield  # pragma: no cover
+
+    monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
+    monkeypatch.setattr(m, "_client", lambda: _Boom({}))
+    monkeypatch.setitem(m._CACHE, "pay_groups", ["SALW"])
+    with pytest.raises(RuntimeError, match="upstream 500"):
+        m._run_company_pay_statements()

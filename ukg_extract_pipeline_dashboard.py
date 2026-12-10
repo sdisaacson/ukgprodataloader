@@ -383,6 +383,59 @@ def company_pay_statements() -> Iterator[dict]:
                 yield _flatten_for_file(decimalize_money(row))
 
 
+def _run_company_pay_statements(*, progress: bool = False) -> dict:
+    """Direct stage-2 runner: one NDJSON file per pay-statement page.
+
+    Returns {"pages": int, "rows": int, "bytes": int} for pages actually
+    written; the paginator's empty probe page is skipped without advancing
+    the file sequence, so filenames stay gapless.
+    """
+    pay_groups = _CACHE.get("pay_groups")
+    if pay_groups is None:
+        raise RuntimeError("run stage paygroup_payperiods first")
+    client = _client()
+    start, end = _range()
+    table_dir = _extract_root() / DATASET / "company_pay_statements"
+    _clear_pay_statement_files(table_dir)
+    table_dir.mkdir(parents=True, exist_ok=True)
+
+    pages_written = rows_written = bytes_written = 0
+    sequence = 0
+    for pay_group in pay_groups:
+        body = {
+            "startDate": start.strftime(UKG_DATE_FMT),
+            "endDate": end.strftime(UKG_DATE_FMT),
+            "payGroup": pay_group,
+            "page": 1,
+            "per_Page": 500,
+            "pagesCount": 1,
+        }
+        page_number = 0
+        for page in client.paginate(
+            "payroll/v1/companies/pay-statements",
+            method="POST",
+            json=body,
+            paginator=JsonBodyPagePaginator(),
+        ):
+            page_number += 1
+            rows = [_stringify_top_level_money(row) for row in page]
+            if not rows:
+                # paginator probing one page past the end: no file, no gap
+                continue
+            sequence += 1
+            filename = _page_filename(sequence, pay_group, page_number)
+            size = _write_page(table_dir, filename, rows)
+            pages_written += 1
+            rows_written += len(rows)
+            bytes_written += size
+            if progress:
+                print(
+                    f"company_pay_statements {pay_group} p{page_number}: "
+                    f"{len(rows)} rows, {size} bytes"
+                )
+    return {"pages": pages_written, "rows": rows_written, "bytes": bytes_written}
+
+
 # ---------------------------------------------------------------------------
 # stages 3 + 5
 # ---------------------------------------------------------------------------
