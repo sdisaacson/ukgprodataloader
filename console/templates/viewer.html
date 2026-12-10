@@ -29,6 +29,8 @@
     import perspective from "/files-static/client/dist/cdn/perspective.js";
 
     const viewer = document.getElementById("viewer");
+    // per-column styles the server computed (numeric columns read light blue;
+    // see routes.py) — passed to restore() via the columns_config token
     const header = document.querySelector("header");
     const fail = (msg) => header.insertAdjacentHTML("beforeend", `<span class="error">${msg}</span>`);
 
@@ -38,11 +40,15 @@
         fail(`failed to load (${res.status})`);
       } else {
         // non-deprecated 5.x pattern: name the table, load the client, then
-        // point the viewer at the table by name
+        // point the viewer at the table by name; columns_config carries the
+        // server-computed per-column styles
         const worker = await perspective.worker();
         const table = worker.table(await res.arrayBuffer(), { name: "extract" });
         await viewer.load(worker);
-        await viewer.restore({ table: "extract" });
+        await viewer.restore({
+          table: "extract",
+          columns_config: {{ numeric_columns | tojson }},
+        });
       }
     } catch (err) {
       fail(`viewer error: ${String(err).slice(0, 160)}`);

@@ -1,5 +1,6 @@
 """HTTP routes for the UKG extracts console: tenant list, tenant pages, runs, settings."""
 
+import itertools
 import json
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -229,14 +230,118 @@ def tenant_file_view(request: Request, slug: str, file: str = Query(default=""))
     tenant = _tenant_or_404(request, slug)
     extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
-    if extractfiles.resolve_extract_file(tables_dir, file) is None:
+    path = extractfiles.resolve_extract_file(tables_dir, file)
+    if path is None:
         raise HTTPException(status_code=404, detail=f"unknown extract file: {file}")
+    numeric_columns = _numeric_columns_config(path)
     data_url = f"/tenants/{slug}/files/data?file={urllib.parse.quote(file, safe='')}"
     return _templates(request).TemplateResponse(
         request,
         "viewer.html",
-        {"tenant": tenant, "file": file, "data_url": data_url},
+        {
+            "tenant": tenant,
+            "file": file,
+            "data_url": data_url,
+            "numeric_columns": numeric_columns,
+        },
     )
+
+
+_NUMERIC_SAMPLE_ROWS = 1000
+
+# light blue for numeric columns in the file viewer
+_NUM_TINT = "#60a5fa"
+
+
+def _numeric_columns_config(path: Path) -> dict[str, dict[str, str]]:
+    """`columns_config` for the viewer's restore(): light-blue text per numeric
+    column. The fg_color grammar follows the engine type of the column:
+    `.jsonl` columns keep real numeric types and take sign-split gradient
+    stops (first negative, last positive — equal stops make every value read
+    the same light blue), while `.csv` columns ship as strings and take a
+    single hex color.
+    """
+    names = _numeric_jsonl_columns(path) if path.suffix == ".jsonl" else _numeric_csv_columns(path)
+    if path.suffix == ".jsonl":
+        fg_color = f"linear-gradient(to right, {_NUM_TINT} 0%, {_NUM_TINT} 100%)"
+    else:
+        fg_color = _NUM_TINT
+    return {name: {"fg_mode": "color", "fg_color": fg_color} for name in names}
+
+
+def _floatish(value: str) -> bool:
+    """True when a cell reads as a plain number; thousands commas allowed."""
+    v = value.strip()
+    if not v:
+        return False
+    for candidate in (v, v.replace(",", "")):
+        if candidate.lower().lstrip("-+").rstrip(".") in {"nan", "inf", "infinity"}:
+            continue
+        try:
+            float(candidate)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _numeric_csv_columns(path: Path) -> list[str]:
+    """Column names whose sampled values all parse as numbers.
+
+    Extract CSVs are served as all-string columns (values must display exactly
+    as written), so the viewer cannot tell numeric columns from their Arrow
+    type; this content check is what lets the page tint them.
+    """
+    import csv as _csv
+
+    numeric: dict[int, bool] = {}
+    seen: dict[int, bool] = {}
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            reader = _csv.reader(fh)
+            try:
+                header = next(reader)
+            except StopIteration:
+                return []
+            for row in itertools.islice(reader, _NUMERIC_SAMPLE_ROWS):
+                for i, cell in enumerate(row[: len(header)]):
+                    if not cell.strip():
+                        continue
+                    seen[i] = True
+                    if not _floatish(cell):
+                        numeric[i] = False
+                    elif i not in numeric:
+                        numeric[i] = True
+    except (OSError, UnicodeDecodeError, _csv.Error):
+        return []
+    return [header[i] for i in range(len(header)) if numeric.get(i) and seen.get(i)]
+
+
+def _numeric_jsonl_columns(path: Path) -> list[str]:
+    """Column names whose sampled values are all JSON numbers (bools excluded)."""
+    is_num: dict[str, bool] = {}
+    seen: dict[str, bool] = {}
+    try:
+        with path.open(encoding="utf-8") as fh:
+            lines = (ln for ln in fh if ln.strip())
+            for line in itertools.islice(lines, _NUMERIC_SAMPLE_ROWS):
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                for key, value in row.items():
+                    if value is None:
+                        continue
+                    seen[key] = True
+                    if not isinstance(value, (int, float)) or isinstance(value, bool):
+                        is_num[key] = False
+                    elif key not in is_num:
+                        is_num[key] = True
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [k for k, n in is_num.items() if n and seen.get(k)]
 
 
 def _stringify_nested(table: pa.Table) -> pa.Table:

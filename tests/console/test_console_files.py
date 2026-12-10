@@ -122,6 +122,81 @@ def test_viewer_page_renders(seeded_client):
     assert "perspective-viewer" in r.text
 
 
+def test_viewer_page_embeds_numeric_columns(seeded_client):
+    """The viewer tints numeric columns light blue via columns_config; the
+    page gets the per-column styles from the server because CSV columns
+    arrive as strings."""
+    f = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+        / "paygroup_payperiods" / "paygroup_payperiods.csv"
+    )
+    f.write_text("employee,amount\nADJ,4500.00\n")
+    r = seeded_client.get(
+        "/tenants/retail-department/files/view",
+        params={"file": "paygroup_payperiods/paygroup_payperiods.csv"},
+    )
+    assert r.status_code == 200
+    assert "columns_config" in r.text
+    cfg = _embedded_numeric_config(r.text)
+    assert set(cfg) == {"amount"}
+    assert cfg["amount"]["fg_mode"] == "color"
+    assert cfg["amount"]["fg_color"].startswith("#")
+
+
+def _embedded_numeric_config(page_text):
+    """Pull the columns_config literal the viewer template embeds."""
+    import json
+    import re
+
+    m = re.search(r"columns_config: (\{.*?\}),\n", page_text, re.S)
+    return json.loads(m.group(1)) if m else {}
+
+
+def test_numeric_csv_columns_mark_only_all_numeric_columns(tmp_path):
+    from console.routes import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_text("employee,amount,code,empty,mixed\nADJ,4500.00,610,,1\nXY2,12.5,300,N/A,x\n")
+    assert _numeric_csv_columns(f) == ["amount", "code"]
+
+
+def test_numeric_csv_columns_empty_or_headerless(tmp_path):
+    from console.routes import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_text("a,b\n,\n")
+    assert _numeric_csv_columns(f) == []
+    g = tmp_path / "y.csv"
+    g.write_text("")
+    assert _numeric_csv_columns(g) == []
+
+
+def test_numeric_csv_columns_survives_broken_utf8(tmp_path):
+    from console.routes import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_bytes(b"a,b\n\xff\xfe,x\n")
+    assert _numeric_csv_columns(f) == []
+
+
+def test_numeric_jsonl_columns_follow_value_types(tmp_path):
+    from console.routes import _numeric_jsonl_columns
+
+    f = tmp_path / "x.jsonl"
+    f.write_text('{"a": 1, "b": "x", "c": true, "d": null}\n{"a": 2.5, "d": 3}\n')
+    # nulls are blanks: they don't disqualify a column, same as empty CSV cells
+    assert _numeric_jsonl_columns(f) == ["a", "d"]
+
+
+def test_numeric_jsonl_columns_survives_broken_lines(tmp_path):
+    from console.routes import _numeric_jsonl_columns
+
+    f = tmp_path / "x.jsonl"
+    f.write_text('{"a": 1}\nnot json\n{"a": "s"}\n')
+    assert _numeric_jsonl_columns(f) == []
+
+
 def test_static_serves_perspective_assets_when_present(seeded_client):
     import console.config as config
     probe = config.CONSOLE_DIR / "static" / "perspective" / "probe.js"
