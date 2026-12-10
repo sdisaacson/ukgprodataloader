@@ -146,6 +146,9 @@ CONSOLE_PASSWORD=choose-a-strong-password podman compose up -d   # or: docker co
   `graphify-out/`, `.envrc`) — all gitignored now; a past accident tracked the sqlite WAL.
 - `README.md` is the stale dltHub sample-shop template; this guide and the docs under
   `docs/superpowers/` are the real documentation.
+- Bind-mount flag **`:Z`** on state volumes is required on Fedora (SELinux enforcing):
+  without it every page 500s with `PermissionError` on `/app/console/tenants`. Already in
+  `compose.yaml`; if you hand-roll `podman run`, add `:Z` yourself.
 - The dev branch flow: work lands on feature branches, merges into `main`, and gets pushed.
   VS Code's Sync button does `pull --rebase` — if it stops mid-rebase, `git rebase --status`
   and `git rebase --continue` (after resolving) get you out; `git rebase --abort` always

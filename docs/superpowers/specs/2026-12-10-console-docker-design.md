@@ -44,3 +44,7 @@ installing uv/Python on the host.
   smoke run: `/healthz` 200 `{"ok":true}`, `/docs` 404, `/` 302→`/login` unauthenticated.
   Compose file validated by config render; full compose run left to the operator (rootless
   podman + external compose provider).
+- **Post-operator-test fix (same day):** the first real `compose up` 500'd on every page —
+  SELinux (Enforcing) denies the plain bind mounts of `user_home_t` dirs; the smoke test
+  missed it because it mounted nothing. Fix: `:Z` relabel flags on the state volumes,
+  verified with a mounted throwaway run (authenticated tenant list renders).

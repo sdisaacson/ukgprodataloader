@@ -24,8 +24,10 @@ services:
       # Pass at the shell or via an env file: CONSOLE_PASSWORD=... podman compose up -d
       CONSOLE_PASSWORD: ${CONSOLE_PASSWORD:?set CONSOLE_PASSWORD in the environment}
     volumes:
-      - ./console/tenants:/app/console/tenants
-      - ./console/extracts:/app/console/extracts
+      # :Z relabels for SELinux (Fedora enforces on user_home_t bind mounts —
+      # without it every page 500s with PermissionError).
+      - ./console/tenants:/app/console/tenants:Z
+      - ./console/extracts:/app/console/extracts:Z
       # Optional: add settings.json only if the file exists on the host —
       # mounting a missing path makes the engine create a directory there and
       # the app crashes at boot. Absent file = built-in defaults, which are
