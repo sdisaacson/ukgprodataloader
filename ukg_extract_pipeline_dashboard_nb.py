@@ -79,13 +79,18 @@ def _():
             raise RuntimeError(
                 "UKG_BASE_URL is not configured; set the tenant API base URL secret/env"
             )
+        headers = {
+            "us-customer-api-key": dlt.secrets["UKG_API_KEY"],
+            "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
+            "Accept": "application/json",
+        }
+        partner_id = _secret_or_none("PARTNER_ID")
+        if partner_id:
+            # internal request tracking only; optional, never affects behavior
+            headers["partner-id"] = partner_id
         return RESTClient(
             base_url=base_url,
-            headers={
-                "us-customer-api-key": dlt.secrets["UKG_API_KEY"],
-                "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
-                "Accept": "application/json",
-            },
+            headers=headers,
             auth=HttpBasicAuth(
                 username=dlt.secrets["UKG_USERNAME"],
                 password=dlt.secrets["UKG_PASSWORD"],

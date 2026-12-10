@@ -42,6 +42,23 @@ def test_missing_base_url_raises(monkeypatch):
         m._client()
 
 
+def test_partner_id_header_sent(monkeypatch):
+    """PARTNER_ID secret rides along as the partner-id tracking header."""
+    monkeypatch.setenv("PARTNER_ID", "track-123")
+    assert _client().headers["partner-id"] == "track-123"
+
+
+def test_partner_id_header_absent_when_unset(monkeypatch):
+    """Missing PARTNER_ID must not break requests (tracking-only header)."""
+    import ukg_extract_pipeline_dashboard as m
+
+    real = m._secret_or_none
+    monkeypatch.setattr(
+        m, "_secret_or_none", lambda key: None if key == "PARTNER_ID" else real(key)
+    )
+    assert "partner-id" not in _client().headers
+
+
 def test_console_config_targets_canonical_pipeline():
     """console.config.PIPELINE_SCRIPT must name the dashboard module."""
     from console.config import PIPELINE_SCRIPT
