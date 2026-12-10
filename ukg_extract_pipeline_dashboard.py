@@ -558,6 +558,7 @@ def pay_register() -> Iterator[dict]:
             employee_ids.add(eid)
         yield row
     _CACHE["employee_ids"] = employee_ids
+    _CACHE["pay_register_ran"] = True
 
 
 @dlt.resource(
@@ -581,9 +582,15 @@ def payroll_deductions_history() -> Iterator[dict]:
 
 def _per_employee(path: str, id_param: str):
     """Shared body: one request per unique employee ID from stage 3."""
+    if not _CACHE.get("pay_register_ran"):
+        raise RuntimeError("run stage pay_register first")
     employee_ids = _CACHE.get("employee_ids")
     if not employee_ids:
-        raise RuntimeError("run stage pay_register first")
+        # The register ran but the window holds no pay dates: the employee
+        # stages legitimately have nothing to fetch — write empty outputs
+        # instead of failing the run.
+        print(f"{path}: no in-range employees, writing empty output")
+        return
     client = _client()
     for employee_id in sorted(employee_ids):
         yield from _fetch_all(client, path, {id_param: employee_id, "per_Page": 500})
