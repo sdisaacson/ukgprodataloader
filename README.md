@@ -1,67 +1,86 @@
-# Sample Shop — your first dltHub workspace
+# UKG Extracts Console
 
-A runnable dlt REST API pipeline (`pipeline.py`) that loads a sample online-shop
-API to dltHub platform, plus an interactive onboarding notebook
-(`notebooks/onboarding_success/`) that reads the loaded data back — your coding
-agent deploys and runs these during onboarding.
+A single-password web console that manages per-tenant UKG credentials, runs
+background extract runs against the UKG Pro REST API, and lets you browse the
+extracted files in the browser. The pipeline it runs is
+`ukg_extract_pipeline_dashboard.py` (dlt + the filesystem destination): each
+run pulls a date range of HR/payroll data and writes CSV and JSONL extracts
+under the tenant's extracts folder.
 
-To make it your own, edit `pipeline.py` or ask your coding agent to build a
-pipeline for your own source.
+## Quick start
 
-## Onboarding notebook
+The console needs exactly one password: set the `CONSOLE_PASSWORD` env var, or
+put the password in `console/.password`. Without one of the two the server
+refuses to start; an empty password file also fails closed. Then:
 
-`notebooks/onboarding_success/` is a marimo app, deployed alongside the pipeline
-via `__deployment__.py`. It reads the loaded `sample_shop` data back from
-`playground` so you can browse the schema and run your first query.
+```
+uv run python -m console        # serves 127.0.0.1:8000 (CONSOLE_HOST/CONSOLE_PORT override)
+```
 
-## Destination
+and log in at `http://127.0.0.1:8000/`. Every page except `/healthz` and
+`/login` requires the session.
 
-The pipeline loads into `playground`, a **managed destination** provided by the
-dltHub platform — no credentials or config needed. The platform resolves the name
-and owns the (delta-based) storage, so data persists across runs. That's why
-`playground` appears nowhere in `.dlt/config.toml` or the `dlt` libraries: it is
-resolved in the backend.
+## Tenants
 
-You *can* repoint it — to a built-in destination like `duckdb` or one you've
-configured yourself in `.dlt/config.toml`/secrets — but an arbitrary, unconfigured
-name fails the run. For this onboarding pipeline, keep `playground`: it's the
-zero-setup destination that lets the example run and persist without any extra
-configuration.
+Each tenant is a folder under `console/tenants/<slug>/`:
 
-## Extracts console
+| file | purpose |
+| --- | --- |
+| `tenant.json` | display name |
+| `.dlt/config.toml` | per-tenant dlt config (filesystem destination, `bucket_url`) |
+| `.dlt/secrets.toml` | per-tenant UKG credentials (`chmod 600`) |
+| `run.log` / `run.status` | current/last run's log and state |
+| `pipeline_metrics.sqlite` | the tenant's own metrics DB |
 
-`console/` is a single-password web console that manages per-tenant UKG
-credentials and triggers background extract runs. Each tenant is isolated: its
-own dlt config and secrets, and its own extracts folder, so one tenant's run
-never reads or writes another's data.
+Tenants are fully isolated: one tenant's run never reads or writes another's
+data. Tenants are created (display name + UKG base URL) and edited from the
+console; there is no delete in v1.
 
-**Password.** The console needs exactly one password: set the `CONSOLE_PASSWORD`
-env var, or put the password in `console/.password`. Without one of the two the
-server refuses to start. All pages except `/healthz` and `/login` require login.
+**Credentials.** Each tenant holds four UKG secrets — API key, client ID,
+username, password. They are merged into the tenant's `.dlt/secrets.toml`
+(written `0600`), never rendered back into the form: fields left blank keep
+their saved value. The pipeline reads them via `dlt.secrets`, never directly,
+and values are never printed or logged.
 
-**Start.** `uv run python -m console` serves the console on `127.0.0.1:8000`
-(override with `CONSOLE_HOST` / `CONSOLE_PORT`), then log in at
-`http://127.0.0.1:8000/`.
+## Runs
 
-**Extracts root.** The Settings page sets where extracts are written
-(`console/settings.json`). It is configurable because this workspace lives on a
-removable drive whose mount point can shift after a remount — a hardcoded path
-would silently break. Tenant `bucket_url`s are regenerated from the current
-extracts root at each run start, never stored, so a moved root needs only a
-settings update, not per-tenant edits.
+A run launches the pipeline in the background — full runs take ~45+ minutes —
+with the tenant's `.dlt` as its `DLT_HOME`. The run form takes an optional
+date range (defaults to the last 30 UTC days); the tenant page shows live
+status, per-stage milestones, and a log tail while it runs.
 
-**Where tenant files live.** Each tenant is a folder under
-`console/tenants/<slug>/`: `tenant.json` (display name), `.dlt/config.toml` and
-`.dlt/secrets.toml` (per-tenant dlt config and credentials), `run.log` (the
-current/last run's log) and `run.status` (the run's state). Extracts land at
-`<extracts_root>/<slug>/data_extracts`.
+- **Cancel** sends SIGTERM to the run's process group and escalates to SIGKILL
+  after a 10-second grace period.
+- **Concurrency** is capped (Settings page); starting a run beyond the cap is
+  refused.
+- **No run history**: each run recreates the tenant's extracts from scratch.
 
-**Runs and cancel.** A run launches the pipeline in the background — full runs
-take ~45+ minutes — with the tenant's `.dlt` as its `DLT_HOME`; the tenant page
-shows live status and a log tail. Cancel sends SIGTERM to the run's process
-group and escalates to SIGKILL after a 10-second grace period. There is no run
-history: each run recreates the tenant's extracts from scratch.
+## Files and viewer
 
-**No delete in v1.** Tenants cannot be deleted from the console; they can only
-be created and edited.
+The files page lists a tenant's completed extracts: one CSV per table, plus
+`company_pay_statements` as one JSONL file per API page. The data endpoint
+serves them as Arrow, and each file opens in a Perspective datagrid viewer
+that deliberately bends over backwards for the DBAs' display contract:
 
+- CSV values display **exactly as written** — every CSV column is loaded as a
+  string, so `"4500.00"` never loses its trailing zeros to type inference.
+- Nested JSONL values (deduction/earning arrays) render as readable JSON text.
+- Numeric-looking columns are tinted light blue, detected server-side: content
+  sampling for CSVs, value types for JSONL.
+- A partially-written or corrupt file answers 4xx with the parse message,
+  never a 500.
+
+## Settings
+
+The Settings page sets where extracts are written (`extracts_root`, stored in
+`console/settings.json`) and the concurrency cap. Tenant `bucket_url`s are
+regenerated from the current extracts root at each run start and never stored,
+so relocating the extracts root is a settings update — not per-tenant edits.
+
+Extracts land at `<extracts_root>/<slug>/data_extracts/ukg_extracts/`.
+
+## Development
+
+Run the test suite with `uv run pytest tests/`. The console has its own
+suite under `tests/console/` (auth, tenants, runs with a stub pipeline, the
+files endpoints), and the pipeline's tests live alongside it at the top level.
