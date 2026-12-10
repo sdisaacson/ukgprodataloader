@@ -239,6 +239,31 @@ def tenant_file_view(request: Request, slug: str, file: str = Query(default=""))
     )
 
 
+def _stringify_nested(table: pa.Table) -> pa.Table:
+    """Replace list/struct/map columns with their JSON text.
+
+    Perspective's engine aborts on ragged list columns (e.g. a row whose
+    deductions array holds 5 entries next to earnings holding 3); nested
+    values ship as readable JSON strings instead, top-level columns as-is.
+    """
+    import json as _json
+
+    for i, field in enumerate(table.schema):
+        t = field.type
+        if (
+            pa.types.is_list(t)
+            or pa.types.is_large_list(t)
+            or pa.types.is_struct(t)
+            or pa.types.is_map(t)
+        ):
+            col = table.column(i)
+            as_str = pa.array(
+                [None if v is None else _json.dumps(v, default=str) for v in col.to_pylist()]
+            )
+            table = table.set_column(i, field.with_type(pa.string()), as_str)
+    return table
+
+
 @router.get("/tenants/{slug}/files/data")
 def tenant_file_data(request: Request, slug: str, file: str = Query(...)):
     _tenant_or_404(request, slug)
@@ -249,7 +274,7 @@ def tenant_file_data(request: Request, slug: str, file: str = Query(...)):
         raise HTTPException(status_code=404, detail=f"unknown extract file: {file}")
     try:
         if path.suffix == ".jsonl":
-            table = pa.json.read_json(path)
+            table = _stringify_nested(pa.json.read_json(path))
         else:
             # The DBAs' contract: values display exactly as written. Read every
             # CSV column as a string so inference can't rewrite "4500.00" to 4500.

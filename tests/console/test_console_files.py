@@ -177,3 +177,31 @@ def test_malformed_file_is_a_400_not_a_500(seeded_client):
     )
     assert 400 <= r.status_code < 500
     assert r.status_code != 500
+
+
+def test_jsonl_nested_arrays_are_stringified_not_list_columns(seeded_client):
+    """Perspective's engine cannot zip ragged list columns (deductions(5) vs
+    earnings(3) in one row). Nested values must ship as JSON strings so the
+    grid renders; top-level columns stay as-is."""
+    tables = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+        / "company_pay_statements"
+    )
+    (tables / "company_pay_statements.00002.CABIWK.p0002.jsonl").write_text(
+        '{"employee": "E1", "deductions": [1, 2, 3], "earnings": [1]}\n'
+        '{"employee": "E2", "deductions": [], "earnings": [4, 5]}\n'
+    )
+    r = seeded_client.get(
+        "/tenants/retail-department/files/data",
+        params={"file": "company_pay_statements/company_pay_statements.00002.CABIWK.p0002.jsonl"},
+    )
+    assert r.status_code == 200
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    assert table.schema.field("employee").type == pa.string()
+    assert table.column("employee").to_pylist() == ["E1", "E2"]
+    for nested in ("deductions", "earnings"):
+        assert table.schema.field(nested).type == pa.string(), nested
+    import json as _json
+    assert _json.loads(table.column("deductions").to_pylist()[0]) == [1, 2, 3]

@@ -51,8 +51,13 @@ console's job is only to list files and feed Arrow bytes.
 
 - One file in the grid at a time; the browser holds the whole file. Page files (≤ ~500 rows) and
   stage CSVs (MBs) are trivial; a merged multi-GB table is out of scope (per-page is the unit).
-- NDJSON rows contain nested structs (accruals arrays); v1 serves them as parsed struct columns
-  — if the grid renders those poorly, a flatten pass is the follow-up, not a redesign.
+- NDJSON rows contain nested structs (accruals/deductions/earnings arrays); Perspective's
+  engine aborts on ragged list columns (differing lengths per row), so the data endpoint
+  **stringifies nested list/struct columns to JSON text** before shipping Arrow — top-level
+  fields stay proper columns, nested values stay readable and lossless. (Built as the fix pass
+  follow-up after the first real jsonl view hit the zip-abort; a pandas
+  `read_json(lines=True)` flatten is the alternative if column-per-field views are ever
+  wanted.)
 - CSV money columns arrive as strings and display as strings (types are the DBAs' contract).
 - Row counts are not shown in the listing (needs a full scan); the viewer shows them on load.
 
