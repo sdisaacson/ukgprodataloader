@@ -272,3 +272,12 @@ def test_docs_and_openapi_are_disabled(client):
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/docs").status_code == 404
     assert client.get("/redoc").status_code == 404
+
+
+def test_metrics_mount_requires_auth(client):
+    """The mounted marimo app bypasses FastAPI dependencies; its gate must
+    still send unauthenticated browsers to /login. (Starlette first 307s
+    /metrics -> /metrics/ at the mount itself, then the gate 302s.)"""
+    r = client.get("/metrics")
+    assert r.status_code == 200
+    assert "password" in r.text.lower()

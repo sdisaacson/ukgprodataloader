@@ -35,6 +35,7 @@ Last verified against `main` 2026-12-10.
 | GET | `/tenants/new` | yes | new-tenant form |
 | POST | `/tenants/new` | yes | create tenant + write its secrets |
 | GET | `/tenants/{slug}` | yes | tenant page: status, milestones, run + settings forms |
+| GET | `/metrics` | session | live marimo metrics dashboard; `?tenant=<slug>` selects the tenant's metrics DB |
 | POST | `/tenants/{slug}/settings` | yes | update display name / base URL / credentials |
 | POST | `/tenants/{slug}/run` | yes | start a pipeline run |
 | POST | `/tenants/{slug}/cancel` | yes | cancel a running pipeline |
@@ -103,6 +104,16 @@ SIGTERMs the run's process group, escalating to SIGKILL after a 10-second grace 
 finalizes `run.status` as `cancelled`. Errors → `?error=not-running` when nothing is running.
 Cancellation works even for a run orphaned by a console restart (the pid recorded in
 `run.status` is signalled directly).
+
+### `GET /metrics?tenant=<slug>`
+
+The embedded marimo dashboard (same notebook as `metrics_dashboard.py`), mounted as an ASGI
+sub-app behind an explicit session gate — mounted apps bypass FastAPI's dependency system, and
+marimo's kernel websockets bypass the session middleware, so the gate checks both: HTTP
+requests without a session → `302 /login`; websocket upgrades without a valid session cookie →
+connection refused. `?tenant=` selects that tenant's metrics DB (invalid/absent slug falls back
+to the working-directory DB — direct-run/dev mode); a tenant whose DB doesn't exist yet renders
+a "no metrics database yet" note instead of an error. Each tenant page links here.
 
 ## Run lifecycle guarantees
 

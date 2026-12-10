@@ -18,7 +18,16 @@ def _():
 
 @app.cell
 def _(mo, sqlite3):
-    DB_PATH = "pipeline_metrics.sqlite"
+    from pathlib import Path
+
+    from console.metricsdb import resolve_metrics_db
+
+    # ?tenant=<slug> selects a tenant's DB (console-embedded mode); absent or
+    # invalid falls back to the working-directory DB (standalone mode).
+    slug = (mo.query_params.get("tenant") or "").strip()
+    DB_PATH = resolve_metrics_db(slug)
+    if not Path(DB_PATH).exists():
+        mo.stop(True, mo.md(f"No metrics database yet — looked for `{DB_PATH}`."))
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     refresh_btn = mo.ui.run_button(label="🔄 Refresh Data")
 
