@@ -23,7 +23,6 @@ data_extracts/
 notebooks/
 .mcp.json
 graphify-out/
-console/static/
 pipeline_metrics.sqlite
 pipeline_metrics.sqlite-*
 .envrc
