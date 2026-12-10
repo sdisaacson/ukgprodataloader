@@ -86,3 +86,15 @@ def test_malformed_recorded_at_is_skipped(tmp_path):
     m = read_milestones(tmp_path, _iso(now - timedelta(hours=1)))
     assert m["count"] == 1
     assert m["last_stage"] == "paygroup_payperiods"
+
+
+def test_naive_started_is_treated_as_utc_not_a_crash(tmp_path):
+    """A run.status written without a tz offset must degrade to a working window,
+    never a TypeError from comparing naive and aware datetimes."""
+    now = datetime.now(timezone.utc)
+    save_metrics_to_sqlite([_row("pay_register", _iso(now - timedelta(minutes=2)))],
+                           db_path=str(tmp_path / DB))
+    m = read_milestones(tmp_path, (now - timedelta(hours=1)).replace(tzinfo=None).isoformat())
+    assert m is not None
+    assert m["count"] == 1
+    assert m["last_stage"] == "pay_register"

@@ -110,6 +110,8 @@ def read_milestones(tenant_dir: Path, started: str | None) -> dict | None:
         start_dt = datetime.fromisoformat(started)
     except ValueError:
         return None
+    if start_dt.tzinfo is None:
+        start_dt = start_dt.replace(tzinfo=timezone.utc)
     try:
         conn = sqlite3.connect(Path(tenant_dir) / "pipeline_metrics.sqlite", timeout=5.0)
     except sqlite3.Error:
@@ -128,6 +130,8 @@ def read_milestones(tenant_dir: Path, started: str | None) -> dict | None:
             at = datetime.fromisoformat(recorded_at)
         except (TypeError, ValueError):
             continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
         if at >= start_dt and (stage not in seen or at > seen[stage]):
             seen[stage] = at
     if not seen:
