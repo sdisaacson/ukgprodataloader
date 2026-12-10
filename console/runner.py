@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import threading
 import time
@@ -99,6 +100,40 @@ def log_tail(tenant_dir: Path, max_bytes: int = 8000) -> str:
     except (FileNotFoundError, NotADirectoryError):
         return ""
     return data[-max_bytes:].decode("utf-8", errors="replace")
+
+
+def read_milestones(tenant_dir: Path, started: str | None) -> dict | None:
+    """Stages completed since `started`, from the tenant's metrics DB; None when unknown."""
+    if started is None:
+        return None
+    try:
+        start_dt = datetime.fromisoformat(started)
+    except ValueError:
+        return None
+    try:
+        conn = sqlite3.connect(Path(tenant_dir) / "pipeline_metrics.sqlite", timeout=5.0)
+    except sqlite3.Error:
+        return None
+    try:
+        rows = conn.execute("SELECT DISTINCT stage_name, recorded_at FROM job_metrics").fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    seen: dict[str, datetime] = {}
+    for stage, recorded_at in rows:
+        if not stage:
+            continue
+        try:
+            at = datetime.fromisoformat(recorded_at)
+        except (TypeError, ValueError):
+            continue
+        if at >= start_dt and (stage not in seen or at > seen[stage]):
+            seen[stage] = at
+    if not seen:
+        return None
+    last_stage, last_at = max(seen.items(), key=lambda kv: kv[1])
+    return {"count": len(seen), "last_stage": last_stage, "last_at": last_at.isoformat()}
 
 
 def pid_alive(pid: int | None) -> bool:
