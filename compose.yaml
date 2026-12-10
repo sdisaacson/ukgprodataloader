@@ -17,7 +17,7 @@ services:
     init: true
     stop_grace_period: 30m
     ports:
-      - "127.0.0.1:8000:8000"
+      - "43252:8000"
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
