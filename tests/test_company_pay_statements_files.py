@@ -154,3 +154,41 @@ def test_api_failure_propagates(tmp_path, monkeypatch):
     monkeypatch.setitem(m._CACHE, "pay_groups", ["SALW"])
     with pytest.raises(RuntimeError, match="upstream 500"):
         m._run_company_pay_statements()
+
+
+def test_metric_rows_satisfy_dashboard_aggregations():
+    rows = m._pay_statement_metric_rows(
+        {"pages": 3, "rows": 1500, "bytes": 4096}, duration_sec=12.5
+    )
+    assert {r["step"] for r in rows} == {"extract", "load_job:company_pay_statements"}
+    # the dashboard sums total_rows only for step == "extract" ...
+    assert sum(r["total_rows"] or 0 for r in rows if r["step"] == "extract") == 1500
+    # ... and bytes only for steps starting with "load_job:"
+    assert sum(
+        r["file_size_bytes"] or 0 for r in rows if r["step"].startswith("load_job:")
+    ) == 4096
+    # a per-stage load_id would inflate df["load_id"].nunique()
+    assert all(r["load_id"] is None for r in rows)
+    assert all(r["stage_name"] == "company_pay_statements" for r in rows)
+
+
+def test_metric_rows_are_bindable_by_sqlite(tmp_path):
+    from metrics_logger import save_metrics_to_sqlite
+
+    rows = m._pay_statement_metric_rows(
+        {"pages": 1, "rows": 2, "bytes": 3}, duration_sec=1.0
+    )
+    # a partial dict raises sqlite3.ProgrammingError; this must not
+    save_metrics_to_sqlite(rows, db_path=str(tmp_path / "m.sqlite"))
+    assert (tmp_path / "m.sqlite").exists()
+
+
+def test_metric_rows_flag_failure():
+    rows = m._pay_statement_metric_rows(
+        {"pages": 1, "rows": 2, "bytes": 3},
+        duration_sec=1.0,
+        failed=True,
+        exception="upstream 500",
+    )
+    assert all(r["has_exception"] == 1 for r in rows)
+    assert any(r["exception"] == "upstream 500" for r in rows)

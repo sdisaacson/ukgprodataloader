@@ -49,7 +49,7 @@ from dlt.sources.helpers.rest_client.paginators import BasePaginator, HeaderLink
 from dlt.sources.rest_api.config_setup import register_paginator
 from requests import Request, Response
 
-from metrics_logger import record_pipeline_metrics
+from metrics_logger import record_pipeline_metrics, save_metrics_to_sqlite
 
 UKG_DATE_FMT = "%Y-%m-%dT%H:%M:%S.000Z"
 
@@ -434,6 +434,50 @@ def _run_company_pay_statements(*, progress: bool = False) -> dict:
                     f"{len(rows)} rows, {size} bytes"
                 )
     return {"pages": pages_written, "rows": rows_written, "bytes": bytes_written}
+
+
+def _pay_statement_metric_rows(
+    summary: dict,
+    *,
+    duration_sec: float,
+    failed: bool = False,
+    exception: str | None = None,
+) -> list[dict]:
+    """Metric rows for the direct stage-2 runner, keyed for save_metrics_to_sqlite.
+
+    dlt's record_pipeline_metrics reads the previous stage's trace, so this
+    stage records its own: an "extract" row carrying rows, and a
+    "load_job:company_pay_statements" row carrying bytes. load_id stays None
+    so these rows neither inflate the dashboard's load count nor show up in
+    per-run durations.
+    """
+    recorded_at = pendulum.now("UTC").isoformat()
+
+    def _row(step: str) -> dict:
+        return {
+            "recorded_at": recorded_at,
+            "pipeline_name": "ukg_extracts_pipeline",
+            "stage_name": "company_pay_statements",
+            "load_id": None,
+            "step": step,
+            "started_at": None,
+            "finished_at": None,
+            "duration_sec": duration_sec,
+            "has_exception": int(bool(failed)),
+            "exception": exception,
+            "total_rows": None,
+            "job_count": summary["pages"],
+            "job_id": None,
+            "job_state": None,
+            "file_size_bytes": None,
+        }
+
+    extract = _row("extract")
+    extract["total_rows"] = summary["rows"]
+    load_job = _row("load_job:company_pay_statements")
+    load_job["job_state"] = "loaded"
+    load_job["file_size_bytes"] = summary["bytes"]
+    return [extract, load_job]
 
 
 # ---------------------------------------------------------------------------
