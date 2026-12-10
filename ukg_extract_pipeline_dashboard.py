@@ -51,7 +51,6 @@ from requests import Request, Response
 from metrics_logger import record_pipeline_metrics
 
 UKG_DATE_FMT = "%Y-%m-%dT%H:%M:%S.000Z"
-BASE_URL = "https://servicet.ultipro.com"  # default tenant; UKG_BASE_URL overrides
 
 # in-range window + cross-stage lookups, populated by earlier stages in the
 # same process (load_all runs stages sequentially)
@@ -217,8 +216,13 @@ def _range() -> tuple:
 
 def _client() -> RESTClient:
     """RESTClient with the tenant headers + Basic auth from secrets."""
+    base_url = _secret_or_none("UKG_BASE_URL")
+    if not base_url:
+        raise RuntimeError(
+            "UKG_BASE_URL is not configured; set the tenant API base URL secret/env"
+        )
     return RESTClient(
-        base_url=_secret_or_none("UKG_BASE_URL") or BASE_URL,
+        base_url=base_url,
         headers={
             "us-customer-api-key": dlt.secrets["UKG_API_KEY"],
             "us-client-id": dlt.secrets["UKG_CLIENT_ID"],

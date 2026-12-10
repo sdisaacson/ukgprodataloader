@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from ukg_extract_pipeline_dashboard import _client
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -31,9 +33,13 @@ def test_env_base_url_wins(monkeypatch):
     assert "tenant.example.ultipro.com" in str(_client().base_url)
 
 
-def test_fallback_default(monkeypatch):
-    monkeypatch.delenv("UKG_BASE_URL", raising=False)
-    assert "servicet.ultipro.com" in str(_client().base_url)
+def test_missing_base_url_raises(monkeypatch):
+    """No default tenant: _client() must demand UKG_BASE_URL."""
+    import ukg_extract_pipeline_dashboard as m
+
+    monkeypatch.setattr(m, "_secret_or_none", lambda key: None)
+    with pytest.raises(RuntimeError, match="UKG_BASE_URL"):
+        m._client()
 
 
 def test_console_config_targets_canonical_pipeline():
