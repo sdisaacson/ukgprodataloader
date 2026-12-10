@@ -1,0 +1,374 @@
+import type { View, Table, ViewConfig, ColumnType, SortDir, ViewWindow, ViewConfigUpdate, Scalar } from "@perspective-dev/client";
+import type { Align, BgMode, ColorRecord, DateFormatConfig, FgMode, GradientStopRgb, HTMLPerspectiveViewerElement, NumberFormatConfig, Resolved, ViewerConfig } from "@perspective-dev/viewer";
+import type { RegularTableElement } from "regular-table";
+import type { CellMetadata, CellScalar, DataResponse } from "regular-table/dist/esm/types.js";
+export type { RegularTableElement as RegularTable };
+export declare function get_psp_type(model: DatagridModel, metadata: CellMetadata): ColumnType;
+/**
+ * Datagrid cell interaction mode (`plugin_config.edit_mode`):
+ * `"READ_ONLY"` (default), `"EDIT"` (cells editable, writing back to the
+ * `Table` - requires an editable table), or the `"SELECT_*"` modes which
+ * emit selection events instead of editing.
+ */
+export type EditMode = "READ_ONLY" | "EDIT" | "SELECT_COLUMN" | "SELECT_ROW" | "SELECT_REGION" | "SELECT_ROW_TREE";
+export type SortTerm = [string, SortDir];
+export interface SelectionArea {
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+}
+export interface SelectionState {
+    selected_areas: SelectionArea[];
+    dirty: boolean;
+    CURRENT_MOUSEDOWN_COORDINATES?: {
+        x?: number;
+        y?: number;
+    };
+    old_selected_areas?: SelectionArea[];
+    potential_selection?: SelectionArea;
+}
+export interface SelectedPosition {
+    x: number;
+    y: number;
+    content?: string;
+}
+/**
+ * Datagrid per-column style configuration - one value of the
+ * `columns_config` map of a `ViewerConfigUpdate` when the Datagrid plugin
+ * is active. Valid keys depend on the column's type; the authoritative,
+ * value-dependent declaration is `column_config_schema()` (surfaced at
+ * runtime via the agent's `get_style_schema` tool and the Style tab).
+ */
+export interface ColumnConfig {
+    /**
+     * Foreground treatment. Numeric columns: `"color"` (default, text
+     * colored by sign), `"bar"` (proportional bar), `"label-bar"` (bar
+     * with label) or `"disabled"`. String columns: `"disabled"` (default),
+     * `"color"` or `"series"` (one `fg_color` palette entry per distinct
+     * value). Date / datetime columns: `"disabled"` (default) or
+     * `"color"`. A mode the column's type does not accept is rejected on
+     * input.
+     */
+    fg_mode?: FgMode;
+    /**
+     * Background treatment. Numeric columns: `"disabled"` (default),
+     * `"color"` (solid fill by sign), `"gradient"` (fill intensity scaled
+     * to the value) or `"pulse"` (flash on change). String columns:
+     * `"disabled"`, `"color"` or `"series"`. Date / datetime columns:
+     * `"disabled"` or `"color"`.
+     */
+    bg_mode?: BgMode;
+    /**
+     * The foreground color value, a CSS string whose grammar follows the
+     * column's type and `fg_mode` - not advertised while the mode is
+     * `"disabled"`:
+     *
+     * - numeric columns: sign-split stops, `linear-gradient(to right,
+     *   #rrggbb 0%, #rrggbb 100%)`, t-ordered (the first stop is the
+     *   negative color, the last the positive);
+     * - string / datetime columns in `"color"` mode: one color, `#rrggbb`;
+     * - string columns in `"series"` mode: a palette assigned to distinct
+     *   values in encounter order, `linear-gradient(to right, #rrggbb, …)`
+     *   with no positions.
+     */
+    fg_color?: string;
+    /**
+     * The background color value, as `fg_color` but keyed by `bg_mode`.
+     * Numeric `"gradient"` and `"pulse"` modes take a color scale with the
+     * sign pivot at offset 0.5.
+     */
+    bg_color?: string;
+    /**
+     * Numeric columns: the absolute value at which bar/gradient
+     * foreground modes reach full scale.
+     */
+    fg_gradient?: number;
+    /**
+     * Numeric columns: the absolute value at which gradient background
+     * mode reaches full scale.
+     */
+    bg_gradient?: number;
+    /**
+     * Group-by rollup depth override for this column when the view is
+     * pivoted in `Rollup` mode.
+     */
+    aggregate_depth?: number;
+    /** Pixel width override, written when a user drag-resizes a column. */
+    column_size_override?: number;
+    /**
+     * Font family for this column's body cells, overriding
+     * `plugin_config.font_family`.
+     */
+    font_family?: string;
+    /**
+     * Font size in CSS pixels for this column's body cells, overriding
+     * `plugin_config.font_size`.
+     */
+    font_size?: number;
+    /**
+     * Wrap this column's clipped text (`true`) or clip it with an ellipsis
+     * (`false`), overriding `plugin_config.word_wrap`.
+     */
+    word_wrap?: boolean;
+    /**
+     * Alignment of this column's body cells, overriding
+     * `plugin_config.align`.
+     */
+    align?: Align;
+    /**
+     * String columns: render each value as a hyperlink to itself, which is
+     * then not text-editable.
+     */
+    link?: boolean;
+    /** Bold body text for this column, overriding `plugin_config.bold`. */
+    bold?: boolean;
+    /** Italic body text for this column, overriding `plugin_config.italic`. */
+    italic?: boolean;
+    /** Datetime columns: display format preset or custom fields. */
+    date_format?: DateFormatConfig;
+    /**
+     * Numeric columns: `Intl.NumberFormat`-style options controlling
+     * digits, notation, currency, etc.
+     */
+    number_format?: NumberFormatConfig;
+}
+export type { Align, BgMode, CellStyleModel, ColorRecord, ColumnRole, DateFormatConfig, FgMode, NumberFormatConfig, } from "@perspective-dev/viewer";
+export type ColumnsConfig = Record<string, ColumnConfig>;
+/** A column's {@link ColumnConfig} with its color strings parsed at `restore()`. */
+export type ResolvedColumnStyle = Resolved<ColumnConfig>;
+/** What `restore()` stores under {@link PRIVATE_PLUGIN_SYMBOL}. */
+export type ResolvedColumnsConfig = Record<string, ResolvedColumnStyle>;
+/** Where the row command-button column is placed, or `"none"` to omit it. */
+export type CommandColumn = "none" | "left" | "right" | "tree";
+/**
+ * Datagrid plugin-level configuration - the `plugin_config` slot of a
+ * `ViewerConfigUpdate` when the Datagrid plugin is active (the
+ * `save()`/`restore()` token).
+ */
+export interface DatagridPluginConfig {
+    /**
+     * Where the per-row command buttons go when the host's command schema is
+     * scoped to `"datagrid-row"`: the far left (default), the far right,
+     * after the group columns, or `"none"` to show none.
+     */
+    command_column?: CommandColumn;
+    /**
+     * Whether cells show the per-cell command buttons when the host's
+     * command schema is scoped to `"datagrid-cell"` (default `true`).
+     */
+    command_cells?: boolean;
+    /**
+     * When `true`, the Datagrid keeps its scroll position pinned during
+     * data updates instead of following appended rows.
+     */
+    scroll_lock?: boolean;
+    /**
+     * Whether the header shows the per-column edit-button row while the
+     * settings panel is open (default `false`).
+     */
+    column_menus?: boolean;
+    /** Cell interaction mode - see {@link EditMode}. */
+    edit_mode?: EditMode;
+    /**
+     * Font family for every cell: `"inherit"` (the default, and the
+     * meaning of an omitted key), a CSS generic family, or a local font
+     * family name as listed by the browser's Local Font Access API.
+     */
+    font_family?: string;
+    /** Cell font size in CSS pixels, defaulting to the theme's. */
+    font_size?: number;
+    /** Bold text in every cell unless a column's own `bold` overrides it. */
+    bold?: boolean;
+    /** Italic text in every cell unless a column's own `italic` overrides it. */
+    italic?: boolean;
+    /**
+     * When `true`, text in a column narrower than its content wraps onto
+     * further lines instead of being clipped with an ellipsis.
+     */
+    word_wrap?: boolean;
+    /**
+     * Alignment of every body cell, defaulting to the column type's (numbers
+     * right, others left, vertically centered).
+     */
+    align?: Align;
+    /** Row height in CSS pixels, defaulting to the theme's. */
+    row_height?: number;
+    /**
+     * Zebra striping period: every `zebra_rows` rows alternate between the
+     * plain background and `zebra_color`, with `0` (default) disabling
+     * striping.
+     */
+    zebra_rows?: number;
+    /**
+     * Stripe color for zebra rows as `#rrggbb`, present only while
+     * `zebra_rows >= 1`.
+     */
+    zebra_color?: string;
+}
+export type Schema = Record<string, ColumnType>;
+export interface DatagridModel {
+    /** This datagrid's panel id (the plugin element's `slot`, stamped by the
+     * host viewer) — `undefined` for a lone, unslotted panel. Passed as the
+     * `name` argument of the host's `*Panel` API variants so every viewer
+     * call targets THIS panel, never the host's active panel. */
+    _panel?: string;
+    _edit_port: number;
+    _view: View;
+    _table: Table;
+    /** Whether the server supports `expand`, `collapse` and `set_depth`. */
+    _expand_collapse: boolean;
+    /** Whether the server supports `Table::update`, required by `"EDIT"`. */
+    _update: boolean;
+    _table_schema: Schema;
+    _config: ViewerConfig;
+    _num_rows: number;
+    _num_columns?: number;
+    _schema: Schema;
+    _window_schema: Schema;
+    _theme: string;
+    _ids: unknown[][];
+    _plugin_background: number[];
+    _color: ColorRecord;
+    _pos_fg_color: ColorRecord;
+    _neg_fg_color: ColorRecord;
+    _pos_bg_color: ColorRecord;
+    _neg_bg_color: ColorRecord;
+    _default_bg_color_stops: GradientStopRgb[];
+    _series_palette: string[];
+    _column_paths: string[];
+    _column_path_area: (CellScalar | null)[][];
+    _column_types: ColumnType[];
+    _is_editable: boolean[];
+    _edit_mode: EditMode;
+    /**
+     * `plugin_config.row_height`, reported on every `DataResponse` so
+     * `regular-table` sizes its viewport with it.
+     */
+    _row_height?: number;
+    /**
+     * Column width overrides keyed by column path, the plugin's single
+     * source of truth shared by reference with the element.
+     */
+    _column_overrides: Map<string, number>;
+    /**
+     * What the plugin last wrote into `regular-table`'s override map at each
+     * size key, the base of the three-way reconcile.
+     */
+    _projected: Map<number, ProjectedWidth>;
+    /**
+     * Row-header count reported on the last `DataResponse`, the offset of a
+     * data column's `regular-table` size key.
+     */
+    _num_row_headers: number;
+    /**
+     * Paths whose override changed by user gesture and has not yet been
+     * echoed to the host.
+     */
+    _unpersisted_widths: Set<string>;
+    /** `plugin_config.word_wrap`, mirrored from the plugin element. */
+    _word_wrap: boolean;
+    _column_menus: boolean;
+    /** `plugin_config.command_column`, mirrored from the plugin element. */
+    _command_column: CommandColumn;
+    /** `plugin_config.command_cells`, mirrored from the plugin element. */
+    _command_cells: boolean;
+    /** The row-header index of the command-button column, when rendered. */
+    _command_header_x?: number;
+    /** Whether the command column sits beside the data cells, after any tree, and so is bordered like them. */
+    _command_header_leaf?: boolean;
+    /** The command scopes and placement the last draw rendered. */
+    _command_drawn?: {
+        row: boolean;
+        cell: boolean;
+        column: CommandColumn;
+    };
+    /** The command blocks of the last draw by viewport position, reused when unchanged. */
+    _command_blocks?: Map<string, HTMLElement>;
+    /** `plugin_config.align`, mirrored from the plugin element. */
+    _align?: Align;
+    _tree_selection_id?: unknown[];
+    _last_insert_configs?: ViewConfigUpdate[];
+    _selection_state: SelectionState;
+    _row_header_types: ColumnType[];
+    _series_color_map: Map<string, Map<string, number>>;
+    _series_color_seed: Map<string, number>;
+    _last_window?: ViewWindow;
+    /** Row-header depth of each fetched row from `start_row`, including one row past the viewport. */
+    _row_header_depths?: {
+        start_row: number;
+        depths: number[];
+    };
+    _is_old_viewport?: boolean;
+    _reverse_columns?: Map<string, number>;
+    _reverse_ids?: Map<string, number>;
+    last_column_paths?: string[];
+    last_meta?: unknown[][];
+    last_ids?: unknown[][];
+    last_reverse_ids?: Map<string, number>;
+    last_reverse_columns?: Map<string, number>;
+    get_psp_type(metadata: CellMetadata): ColumnType;
+    _column_settings_selected_column?: string;
+}
+export declare const PRIVATE_PLUGIN_SYMBOL: unique symbol;
+export type DataListener = (regularTable: RegularTableElement, x0: number, y0: number, x1: number, y1: number) => Promise<DataResponse>;
+export type StyleListener = () => void;
+export interface DatagridToolbarElement extends HTMLElement {
+    setEditButton(button: HTMLElement): void;
+    setScrollLockButton(button: HTMLElement): void;
+}
+/** One `regular-table` override entry as the plugin last wrote it. */
+export interface ProjectedWidth {
+    path: string;
+    px: number | undefined;
+}
+export interface CellConfigResult {
+    row: Record<string, unknown>;
+    column_names: string[];
+    config: ViewConfigUpdate;
+    row_path: Scalar[];
+    column_path: Scalar[];
+    value?: Scalar;
+}
+export interface PerspectiveClickDetail {
+    row: Record<string, unknown>;
+    column_names: string[];
+    config: Partial<ViewConfig>;
+    /** The id (`slot`) of the panel that fired this, in a multi-panel viewer. */
+    panel?: string;
+}
+export { PerspectiveSelectDetail } from "@perspective-dev/viewer/select-detail";
+export interface HandledMouseEvent extends MouseEvent {
+    handled?: boolean;
+}
+export type SortRotationOrder = Record<string, SortDir | undefined>;
+export interface DatagridPluginElement extends HTMLElement {
+    regular_table: RegularTableElement;
+    model?: DatagridModel;
+    _columns_config: ColumnsConfig;
+    _toolbar?: DatagridToolbarElement;
+    _edit_button?: HTMLElement;
+    _scroll_lock?: HTMLElement;
+    _is_scroll_lock: boolean;
+    _edit_mode: EditMode;
+    _font_family?: string;
+    _font_size?: number;
+    _bold: boolean;
+    _italic: boolean;
+    _word_wrap: boolean;
+    _column_menus: boolean;
+    _command_column: CommandColumn;
+    _command_cells: boolean;
+    _align?: Align;
+    _row_height?: number;
+    _zebra_rows: number;
+    _zebra_color?: string;
+    _column_overrides: Map<string, number>;
+    _initialized?: boolean;
+    _reset_scroll_top?: boolean;
+    _reset_scroll_left?: boolean;
+    _reset_select?: boolean;
+    _reset_column_size?: boolean;
+}
+export type SelectedPositionMap = WeakMap<RegularTableElement, SelectedPosition>;
+export declare function isEditableMode(model: DatagridModel, _viewer: HTMLPerspectiveViewerElement, allowed?: boolean): boolean;

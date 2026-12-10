@@ -1,0 +1,2 @@
+var i=class{selected;row;column_names;removeConfigs;insertConfigs;panel;constructor(e,t,n,r,s,o){this.selected=e,this.row=t,this.column_names=n,this.removeConfigs=r,this.insertConfigs=s,this.panel=o}get removeFilters(){return this.removeConfigs.flatMap(e=>e.filter??[])}get insertFilters(){return this.insertConfigs.flatMap(e=>e.filter??[])}};export{i as PerspectiveSelectDetail};
+//# sourceMappingURL=select-detail.js.map
