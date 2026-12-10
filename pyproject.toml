@@ -1,7 +1,7 @@
 [project]
 name = "playground-1"
 version = "0.0.1"
-description = "UKG Pro data loader pipelines (plain dlt, no dlthub)"
+description = "UKG Pro data loader pipelines"
 requires-python = ">=3.11"
 dependencies = [
     "dlt[duckdb,filesystem,hub]>=1.33.0",
