@@ -1,13 +1,14 @@
 import marimo
 
 __generated_with = "0.9.0"
-app = marimo.App(width="wide")
+app = marimo.App(width="full")
 
 
 @app.cell
 def _():
-    from datetime import datetime
     import sqlite3
+    from datetime import datetime
+
     import marimo as mo
     import pandas as pd
     import plotly.express as px
@@ -38,12 +39,16 @@ def _(conn, datetime, mo, refresh_btn):
         "SELECT DISTINCT pipeline_name, stage_name FROM job_metrics",
         engine=conn,
         output=False,
-    ).to_pandas()
+    )
 
-    pipeline_options = ["All"] + sorted(meta_df["pipeline_name"].dropna().unique().tolist())
+    pipeline_options = ["All"] + sorted(
+        meta_df["pipeline_name"].dropna().unique().tolist()
+    )
     stage_options = ["All"] + sorted(meta_df["stage_name"].dropna().unique().tolist())
 
-    pipeline_filter = mo.ui.dropdown(options=pipeline_options, value="All", label="Pipeline")
+    pipeline_filter = mo.ui.dropdown(
+        options=pipeline_options, value="All", label="Pipeline"
+    )
     stage_filter = mo.ui.dropdown(options=stage_options, value="All", label="Stage")
     status_filter = mo.ui.dropdown(
         options=["All Runs", "Failures Only", "Successes Only"],
@@ -53,7 +58,9 @@ def _(conn, datetime, mo, refresh_btn):
 
     mo.hstack(
         [
-            mo.hstack([pipeline_filter, stage_filter, status_filter], justify="start", gap=1.5),
+            mo.hstack(
+                [pipeline_filter, stage_filter, status_filter], justify="start", gap=1.5
+            ),
             mo.md(f"*Last refreshed: `{last_refreshed}`*"),
         ],
         justify="space-between",
@@ -111,20 +118,25 @@ def _(conn, mo, pipeline_filter, refresh_btn, stage_filter, status_filter):
         """,
         engine=conn,
         output=False,
-    ).to_pandas()
+    )
     return df, where_clauses, where_sql
 
 
 @app.cell
 def _(df, mo):
     if df.empty:
-        mo.stop(True, mo.callout("No metrics found matching the selected filters.", kind="warn"))
+        mo.stop(
+            True,
+            mo.callout("No metrics found matching the selected filters.", kind="warn"),
+        )
 
     step_df = df[~df["step"].str.startswith("load_job:", na=False)].copy()
     job_df = df[df["step"].str.startswith("load_job:", na=False)].copy()
 
     total_loads = df["load_id"].nunique()
-    total_rows_processed = int(step_df[step_df["step"] == "extract"]["total_rows"].sum())
+    total_rows_processed = int(
+        step_df[step_df["step"] == "extract"]["total_rows"].sum()
+    )
     total_bytes = job_df["file_size_bytes"].sum()
     total_mb = total_bytes / (1024 * 1024) if total_bytes else 0.0
     failed_count = int(df["has_exception"].sum())
@@ -132,8 +144,14 @@ def _(df, mo):
     mo.hstack(
         [
             mo.stat(value=f"{total_loads:,}", label="Total Load Runs", bordered=True),
-            mo.stat(value=f"{total_rows_processed:,}", label="Total Extracted Rows", bordered=True),
-            mo.stat(value=f"{total_mb:,.2f} MB", label="Total Loaded Volume", bordered=True),
+            mo.stat(
+                value=f"{total_rows_processed:,}",
+                label="Total Extracted Rows",
+                bordered=True,
+            ),
+            mo.stat(
+                value=f"{total_mb:,.2f} MB", label="Total Loaded Volume", bordered=True
+            ),
             mo.stat(
                 value=f"{failed_count:,}",
                 label="Recorded Exceptions",
@@ -144,7 +162,15 @@ def _(df, mo):
         widths="equal",
         gap=1,
     )
-    return failed_count, job_df, step_df, total_bytes, total_loads, total_mb, total_rows_processed
+    return (
+        failed_count,
+        job_df,
+        step_df,
+        total_bytes,
+        total_loads,
+        total_mb,
+        total_rows_processed,
+    )
 
 
 @app.cell
@@ -170,8 +196,9 @@ def _(df, job_df, mo, px, step_df):
     stage_volume = (
         job_df.groupby("stage_name", as_index=False)["file_size_bytes"]
         .sum()
-        .assign(volume_mb=lambda d: (d["file_size_bytes"] / (1024 * 1024)).round(2))
-        [["stage_name", "volume_mb"]]
+        .assign(volume_mb=lambda d: (d["file_size_bytes"] / (1024 * 1024)).round(2))[
+            ["stage_name", "volume_mb"]
+        ]
     )
 
     stage_errors = (
@@ -212,17 +239,19 @@ def _(df, job_df, mo, px, step_df):
         barmode="stack",
     )
 
-    mo.vstack([
-        mo.md("### ⚡ Stage-Level Performance Breakdown"),
-        mo.hstack(
-            [
-                mo.ui.plotly(fig_stage_steps),
-                mo.ui.table(stage_summary, selection=None),
-            ],
-            widths="equal",
-            gap=1,
-        ),
-    ])
+    mo.vstack(
+        [
+            mo.md("### ⚡ Stage-Level Performance Breakdown"),
+            mo.hstack(
+                [
+                    mo.ui.plotly(fig_stage_steps),
+                    mo.ui.table(stage_summary, selection=None),
+                ],
+                widths="equal",
+                gap=1,
+            ),
+        ]
+    )
     return (
         avg_step_by_stage,
         fig_stage_steps,
@@ -243,14 +272,20 @@ def _(job_df, mo, px, step_df):
         color="step",
         hover_data=["stage_name", "recorded_at"],
         title="Step Duration by Load ID",
-        labels={"duration_sec": "Duration (sec)", "load_id": "Load ID", "step": "Pipeline Step"},
+        labels={
+            "duration_sec": "Duration (sec)",
+            "load_id": "Load ID",
+            "step": "Pipeline Step",
+        },
         barmode="stack",
     )
     fig_steps.update_xaxes(showticklabels=False)
 
     if not job_df.empty:
         job_plot_df = job_df.copy()
-        job_plot_df["table_name"] = job_plot_df["step"].str.replace("load_job:", "", regex=False)
+        job_plot_df["table_name"] = job_plot_df["step"].str.replace(
+            "load_job:", "", regex=False
+        )
         job_plot_df["file_size_kb"] = job_plot_df["file_size_bytes"] / 1024.0
 
         fig_jobs = px.bar(
@@ -259,15 +294,23 @@ def _(job_df, mo, px, step_df):
             y="file_size_kb",
             color="table_name",
             title="Load Job File Sizes Over Time (KB)",
-            labels={"file_size_kb": "File Size (KB)", "recorded_at": "Recorded At", "table_name": "Table"},
+            labels={
+                "file_size_kb": "File Size (KB)",
+                "recorded_at": "Recorded At",
+                "table_name": "Table",
+            },
         )
     else:
         fig_jobs = px.scatter(title="No load_job rows recorded yet")
 
-    mo.vstack([
-        mo.md("### 📈 Run & Volume Trends"),
-        mo.hstack([mo.ui.plotly(fig_steps), mo.ui.plotly(fig_jobs)], widths="equal", gap=1),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 📈 Run & Volume Trends"),
+            mo.hstack(
+                [mo.ui.plotly(fig_steps), mo.ui.plotly(fig_jobs)], widths="equal", gap=1
+            ),
+        ]
+    )
     return fig_jobs, fig_steps
 
 
@@ -278,20 +321,23 @@ def _(df, mo):
     ]
 
     if not failures.empty:
-        mo.vstack([
-            mo.md("### 🚨 Recent Exceptions"),
-            mo.ui.table(failures, selection=None),
-        ])
+        mo.vstack(
+            [
+                mo.md("### 🚨 Recent Exceptions"),
+                mo.ui.table(failures, selection=None),
+            ]
+        )
     return (failures,)
 
 
 @app.cell
 def _(df, mo):
-    mo.vstack([
-        mo.md("### 📋 Raw Metrics Explorer"),
-        mo.ui.table(df, pagination=True, page_size=15),
-    ])
-    return
+    mo.vstack(
+        [
+            mo.md("### 📋 Raw Metrics Explorer"),
+            mo.ui.table(df, pagination=True, page_size=15),
+        ]
+    )
 
 
 if __name__ == "__main__":
