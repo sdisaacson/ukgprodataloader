@@ -24,6 +24,11 @@ console's job is only to list files and feed Arrow bytes.
   `@perspective-dev/client`'s `perspective.worker()` + `worker.table(arrowBytes)`, so the fetch
   script pulls **four** packages (viewer, viewer-datagrid, client, server), and the page follows
   the vendor README's no-bundler sequence (side-effect imports + `themes.css`).
+- **Forward-compat note:** `load(table)` remains functional in 5.12.0 (verified in the
+  operator's browser — grid renders and loads fast) and the pinned assets contain no
+  deprecation warning (byte-checked). When a future perspective release warns, the upgrade is:
+  name the table — `worker.table(bytes, "extract")` (supported in 5.12.0) — then
+  `viewer.load(worker)` + `viewer.restore({ table: "extract" })`.
 - **Scope — "just completed data":** per tenant, only `*.csv` directly under each table dir and
   the `company_pay_statements/*.jsonl` page files. `_dlt_*` and `init` are never listed or
   served.
