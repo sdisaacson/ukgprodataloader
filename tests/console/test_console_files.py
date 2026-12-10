@@ -1,6 +1,7 @@
 """Files listing, Arrow data endpoint, gated static — auth, 404s, traversal."""
 
 import json
+import pathlib
 import sys
 import time
 from pathlib import Path
@@ -82,8 +83,9 @@ def test_data_endpoint_serves_arrow(seeded_client):
     assert r.headers["content-type"].startswith("application/vnd.apache.arrow.file")
     with pa.BufferReader(r.content) as buf:
         table = ipc.open_file(buf).read_all()
-    # pyarrow.csv infers types: "1" arrives as int64 — values are what matter
-    assert table.column("a").to_pylist() == [1]
+    # every CSV column reads as string — values display exactly as written
+    assert table.schema.field("a").type == pa.string()
+    assert table.column("a").to_pylist() == ["1"]
 
 
 def test_data_endpoint_jsonl_page(seeded_client):
@@ -136,3 +138,42 @@ def test_static_serves_perspective_assets_when_present(seeded_client):
 def test_static_traversal_is_404(seeded_client):
     assert seeded_client.get("/files-static/..%2F..%2Fsecrets.toml").status_code == 404
     assert seeded_client.get("/files-static/../pyproject.toml").status_code == 404
+
+
+def test_csv_columns_arrive_as_strings(seeded_client):
+    """Spec: CSV values display as the DBAs' contract wrote them — '4500.00'
+    must not lose its trailing zeros to type inference."""
+    import pyarrow.csv as pacsv
+
+    f = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+        / "paygroup_payperiods" / "paygroup_payperiods.csv"
+    )
+    f.write_text("employee,amount\nADJ,4500.00\n")
+    r = seeded_client.get(
+        "/tenants/retail-department/files/data",
+        params={"file": "paygroup_payperiods/paygroup_payperiods.csv"},
+    )
+    assert r.status_code == 200
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    assert table.schema.field("amount").type == pa.string()
+    assert table.column("amount").to_pylist() == ["4500.00"]
+
+
+def test_malformed_file_is_a_400_not_a_500(seeded_client):
+    """Partially-written or corrupt files exist (live runs, crashed runs);
+    viewing one must answer 4xx with the parse message, never 500."""
+    f = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+        / "paygroup_payperiods" / "paygroup_payperiods.csv"
+    )
+    f.write_bytes(b"a,b\n\xff\xfe,broken-utf8\n")
+    r = seeded_client.get(
+        "/tenants/retail-department/files/data",
+        params={"file": "paygroup_payperiods/paygroup_payperiods.csv"},
+    )
+    assert 400 <= r.status_code < 500
+    assert r.status_code != 500

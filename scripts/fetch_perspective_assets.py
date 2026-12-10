@@ -3,14 +3,20 @@
 
 Used by the Dockerfile at build time (the slim image has no curl/bash);
 run `uv run python scripts/fetch_perspective_assets.py` once for host use.
+
+The viewer element needs the client+server engine to build a Table from
+raw Arrow bytes (viewer.load takes a Table, not bytes) — hence four
+packages, not two.
 """
 
+import shutil
 import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
 
 VERSION = "5.12.0"
+PACKAGES = ("viewer", "viewer-datagrid", "client", "server")
 DEST = Path(__file__).resolve().parent.parent / "console" / "static" / "perspective"
 
 
@@ -29,12 +35,12 @@ def fetch(name: str) -> None:
             raise RuntimeError(f"{name}: no package/dist in tarball")
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
-            __import__("shutil").rmtree(target)
-        src.rename(target)
+            shutil.rmtree(target)
+        shutil.move(str(src), str(target))
 
 
 def main() -> None:
-    for name in ("viewer", "viewer-datagrid"):
+    for name in PACKAGES:
         fetch(name)
         print(f"fetched {name} {VERSION}")
     print(f"assets in {DEST}")

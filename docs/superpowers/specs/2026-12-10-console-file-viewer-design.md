@@ -12,10 +12,18 @@ console's job is only to list files and feed Arrow bytes.
 
 ## Decisions
 
-- **Client-side viewer, no perspective-python.** The server package ships cp311 wheels only
-  (host/image run 3.14); the browser viewer needs zero Python. Arrow conversion uses pyarrow
-  (already a dependency). Ruled out: server-side virtual tables (would force Python 3.11) and
-  non-Perspective tables.
+- **Client-side viewer, no perspective-python.** The browser viewer needs zero Python. Arrow
+  conversion uses pyarrow (already a dependency). Ruled out: server-side virtual tables and
+  non-Perspective tables. **Correction (final review):** the design-time claim that
+  perspective-python "ships cp311 wheels only" was stale — 5.12.0 publishes cp311-**abi3**
+  wheels that install on 3.14. The client-side choice stands anyway (the browser element still
+  requires the client+server JS/WASM assets, which the server package doesn't provide), but the
+  server mode is not blocked by Python version if ever revisited.
+- **Viewer wiring (learned in the fix pass):** the pinned 5.x element's `load()` takes a
+  Perspective `Table`, not raw bytes — the page builds one via
+  `@perspective-dev/client`'s `perspective.worker()` + `worker.table(arrowBytes)`, so the fetch
+  script pulls **four** packages (viewer, viewer-datagrid, client, server), and the page follows
+  the vendor README's no-bundler sequence (side-effect imports + `themes.css`).
 - **Scope — "just completed data":** per tenant, only `*.csv` directly under each table dir and
   the `company_pay_statements/*.jsonl` page files. `_dlt_*` and `init` are never listed or
   served.

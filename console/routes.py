@@ -247,10 +247,21 @@ def tenant_file_data(request: Request, slug: str, file: str = Query(...)):
     path = extractfiles.resolve_extract_file(tables_dir, file)
     if path is None:
         raise HTTPException(status_code=404, detail=f"unknown extract file: {file}")
-    if path.suffix == ".jsonl":
-        table = pa.json.read_json(path)
-    else:
-        table = pa.csv.read_csv(path)
+    try:
+        if path.suffix == ".jsonl":
+            table = pa.json.read_json(path)
+        else:
+            # The DBAs' contract: values display exactly as written. Read every
+            # CSV column as a string so inference can't rewrite "4500.00" to 4500.
+            schema = pa.csv.read_csv(path).schema
+            convert = pa.csv.ConvertOptions(column_types={f.name: pa.string() for f in schema})
+            table = pa.csv.read_csv(path, convert_options=convert)
+    except (pa.ArrowInvalid, pa.ArrowIOError, OSError) as exc:
+        # partially-written or corrupt files are reachable from the listing;
+        # a parse failure is a client-visible 4xx, never a 500
+        raise HTTPException(
+            status_code=400, detail=f"cannot parse {file}: {str(exc)[:200]}"
+        ) from None
     sink = pa.BufferOutputStream()
     with pa.ipc.new_file(sink, table.schema) as writer:
         writer.write_table(table)
