@@ -20,7 +20,7 @@ def _():
 def _(mo, sqlite3):
     from pathlib import Path
 
-    from console.metricsdb import resolve_metrics_db
+    from console.metricsdb import is_valid_slug, resolve_metrics_db
 
     # ?tenant=<slug> selects a tenant's DB (console-embedded mode); absent or
     # invalid falls back to the working-directory DB (standalone mode).
@@ -31,12 +31,20 @@ def _(mo, sqlite3):
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     refresh_btn = mo.ui.run_button(label="🔄 Refresh Data")
 
+    tenant_nav = (
+        mo.md(
+            f"[📁 Extract Files](/tenants/{slug}/files) · [⚙️ Tenant settings](/tenants/{slug})"
+        )
+        if is_valid_slug(slug)
+        else mo.md("")
+    )
+
     mo.hstack(
-        [mo.md("# 📊 `dlt` Pipeline Observability Dashboard"), refresh_btn],
+        [mo.md("# 📊 `dlt` Pipeline Observability Dashboard"), tenant_nav, refresh_btn],
         justify="space-between",
         align="center",
     )
-    return DB_PATH, conn, refresh_btn
+    return DB_PATH, conn, refresh_btn, tenant_nav
 
 
 @app.cell
