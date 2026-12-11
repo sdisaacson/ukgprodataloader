@@ -56,3 +56,15 @@ def resolve_extract_file(tables_dir: Path, rel: str | None) -> Path | None:
     if not candidate.is_relative_to(root) or not candidate.is_file():
         return None
     return candidate
+
+
+_UNITS = ("B", "KB", "MB", "GB", "TB")
+
+
+def format_bytes(n: int | float) -> str:
+    """Human-readable size, 1024-based with SI labels: 512 B, 5.0 MB, 3.2 GB."""
+    size = float(n)
+    for unit in _UNITS:
+        if size < 1024 or unit == "TB":
+            return f"{size:,.0f} {unit}" if unit == "B" else f"{size:,.1f} {unit}"
+        size /= 1024

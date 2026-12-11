@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from console.extractfiles import discover_files, extract_tables_dir, resolve_extract_file
+from console.extractfiles import (
+    discover_files,
+    extract_tables_dir,
+    format_bytes,
+    resolve_extract_file,
+)
 
 
 @pytest.fixture()
@@ -65,3 +70,19 @@ def test_resolver_rejects_everything_outside_the_rules(tables_dir, bad):
 
 def test_resolver_missing_file_returns_none(tables_dir):
     assert resolve_extract_file(tables_dir, "paygroup_payperiods/nope.csv") is None
+
+
+@pytest.mark.parametrize("n, expected", [
+    (0, "0 B"),
+    (512, "512 B"),
+    (1023, "1,023 B"),
+    (1024, "1.0 KB"),
+    (1536, "1.5 KB"),
+    (5 * 1024**2, "5.0 MB"),
+    (2.5 * 1024**2, "2.5 MB"),
+    (int(3.2 * 1024**3), "3.2 GB"),
+    (1024**4, "1.0 TB"),
+    (1024**5, "1,024.0 TB"),  # clamps at TB
+])
+def test_format_bytes_scales_from_bytes(n, expected):
+    assert format_bytes(n) == expected
