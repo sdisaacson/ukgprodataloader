@@ -54,7 +54,7 @@ Last verified against `main` 2026-12-10.
   (a bad slug can never create a tenant directory or touch state).
 - **Form encoding.** All POST bodies are `application/x-www-form-urlencoded`.
 - **Secrets.** `api_key` / `client_id` / `username` / `password` are write-only through the API:
-  pages render only a "saved — leave blank to keep" placeholder, and blank secret fields in a
+  pages render only a "saved · leave blank to keep" placeholder, and blank secret fields in a
   settings POST preserve the stored values. Stored per-tenant in
   `console/tenants/<slug>/.dlt/secrets.toml` (mode 0600, never committed). Responses never
   contain secrets (pinned by `test_responses_never_contain_secrets`).

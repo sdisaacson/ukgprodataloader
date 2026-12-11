@@ -17,7 +17,7 @@ from console.app import create_app
 from metrics_logger import save_metrics_to_sqlite
 
 STUB = Path(__file__).parent / "stub_pipeline.py"
-PLACEHOLDER = "saved — leave blank to keep"
+PLACEHOLDER = "saved · leave blank to keep"
 
 NEW_TENANT_FORM = {
     "display_name": "Retail Department",
@@ -281,3 +281,19 @@ def test_metrics_mount_requires_auth(client):
     r = client.get("/metrics")
     assert r.status_code == 200
     assert "password" in r.text.lower()
+
+
+def test_pages_use_techne_path_brand(client):
+    """The Techne Path rebrand lives in base.html: font, brand tokens, logo assets."""
+    page = client.get("/login")
+    assert page.status_code == 200
+    assert "IBM Plex Sans" in page.text
+    assert "/brand-static/" in page.text
+    assert "--ink:#1B2A41" in page.text
+
+
+def test_brand_static_serves_assets_and_blocks_traversal(client):
+    assert client.get("/brand-static/favicon.svg").status_code == 200
+    assert client.get("/brand-static/techne-path-logo-reverse.png").status_code == 200
+    assert client.get("/brand-static/nope.png").status_code == 404
+    assert client.get("/brand-static/..%2F..%2Fpyproject.toml").status_code == 404

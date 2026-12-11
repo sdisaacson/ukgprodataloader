@@ -1,24 +1,40 @@
 {% extends "base.html" %}
-{% block title %}{{ tenant.display_name }} files — UKG Extracts Console{% endblock %}
+{% block title %}{{ tenant.display_name }} files · UKG Extracts Console{% endblock %}
+{% block head %}
+<style>
+  details.files-collapse > summary { font-size: 0.9rem; margin-bottom: 0.5rem; }
+</style>
+{% endblock %}
 {% block content %}
 <h1>{{ tenant.display_name }} <small>· extract files</small></h1>
-<p><a href="/tenants/{{ tenant.slug }}">← back to tenant</a> · <a href="/metrics?tenant={{ tenant.slug }}">📊 metrics</a></p>
+<p><a href="/tenants/{{ tenant.slug }}">← back to tenant</a> · <a href="/metrics?tenant={{ tenant.slug }}">Metrics</a></p>
 
 {% if not files %}
 <p>No completed extracts yet. Run the pipeline first.</p>
 {% endif %}
 
-{% for table, entries in files|groupby('table') %}
-<h2>{{ table }}</h2>
+{% macro file_table(entries, slug) %}
 <table class="files">
   <tr><th>file</th><th>size</th><th></th></tr>
   {% for f in entries %}
   <tr>
     <td>{{ f.name }}</td>
     <td title="{{ f.size }} bytes">{{ f.size|filesize }}</td>
-    <td><a href="/tenants/{{ tenant.slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
+    <td><a href="/tenants/{{ slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
   </tr>
   {% endfor %}
 </table>
+{% endmacro %}
+
+{% for table, entries in files|groupby('table') %}
+<h2>{{ table }} <small>· {{ entries|length }} file{{ 's' if entries|length != 1 }}</small></h2>
+{% if entries|length > 10 %}
+<details class="files-collapse">
+  <summary>{{ entries|length }} files · click to expand</summary>
+  {{ file_table(entries, tenant.slug) }}
+</details>
+{% else %}
+{{ file_table(entries, tenant.slug) }}
+{% endif %}
 {% endfor %}
 {% endblock %}

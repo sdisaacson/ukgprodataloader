@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ tenant.display_name }} — UKG Extracts Console{% endblock %}
+{% block title %}{{ tenant.display_name }} · UKG Extracts Console{% endblock %}
 {% block head %}
 {% if status.state == "running" %}<meta http-equiv="refresh" content="5">{% endif %}
 {% endblock %}
@@ -7,41 +7,48 @@
 <h1>{{ tenant.display_name }} <small>({{ tenant.slug }})</small></h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
-<p>
-  Status: <strong>{{ status.state }}</strong>
-  {%- if status.started %} (started: {{ status.started }}){% endif %}
-  {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
-  {%- if status.exit_code is not none %} (exit code: {{ status.exit_code }}){% endif %}
-</p>
-{% if milestones %}
-<p>
-  {{ milestones.count }} stages done
-  {%- if milestones.failed_stage %} · <span class="error">failed at: {{ milestones.failed_stage }}</span>{% endif %}
-  {%- if milestones.last_stage %} · last: {{ milestones.last_stage }} at {{ milestones.last_at }}{% endif %}
-</p>
-{% endif %}
-<p><a href="/metrics?tenant={{ tenant.slug }}">📊 Metrics dashboard</a> · <a href="/tenants/{{ tenant.slug }}/files">📁 Extract files</a></p>
+<div class="card">
+  <p>
+    <span class="chip {{ status.state }}">{{ status.state }}</span>
+    {%- if status.started %} <small>started {{ status.started }}</small>{% endif %}
+    {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
+    {%- if status.exit_code is not none %} <small>exit code {{ status.exit_code }}</small>{% endif %}
+  </p>
+  {% if milestones %}
+  <p>
+    {{ milestones.count }} stages done
+    {%- if milestones.failed_stage %} · <span class="error">failed at: {{ milestones.failed_stage }}</span>{% endif %}
+    {%- if milestones.last_stage %} · last: {{ milestones.last_stage }} at {{ milestones.last_at }}{% endif %}
+  </p>
+  {% endif %}
+  <p><a href="/metrics?tenant={{ tenant.slug }}">Metrics dashboard</a> · <a href="/tenants/{{ tenant.slug }}/files">Extract files</a></p>
+</div>
 
 <h2>Run</h2>
-<form method="post" action="/tenants/{{ tenant.slug }}/run">
-  <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
-  <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
-  <button type="submit">Run</button>
-</form>
-{% if status.state == "running" %}
-<form method="post" action="/tenants/{{ tenant.slug }}/cancel">
-  <button type="submit">Cancel run</button>
-</form>
-{% endif %}
+<div class="row">
+  <form method="post" action="/tenants/{{ tenant.slug }}/run">
+    <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
+    <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
+    <button type="submit">Run</button>
+  </form>
+  {% if status.state == "running" %}
+  <form method="post" action="/tenants/{{ tenant.slug }}/cancel">
+    <button type="submit" class="secondary">Cancel run</button>
+  </form>
+  {% endif %}
+</div>
 
 <h2>Settings</h2>
-<form method="post" action="/tenants/{{ tenant.slug }}/settings">
-  <label>Display name <input name="display_name" value="{{ tenant.display_name }}"></label>
-  <label>Base URL <input name="base_url" value="{{ base_url }}"></label>
-  <label>API key <input name="api_key" type="password" autocomplete="off"{% if saved.api_key %} placeholder="{{ placeholder }}"{% endif %}></label>
-  <label>Client ID <input name="client_id" type="password" autocomplete="off"{% if saved.client_id %} placeholder="{{ placeholder }}"{% endif %}></label>
-  <label>Username <input name="username" type="password" autocomplete="off"{% if saved.username %} placeholder="{{ placeholder }}"{% endif %}></label>
-  <label>Password <input name="password" type="password" autocomplete="off"{% if saved.password %} placeholder="{{ placeholder }}"{% endif %}></label>
-  <button type="submit">Save settings</button>
-</form>
+<details>
+  <summary>Display name and UKG credentials</summary>
+  <form method="post" action="/tenants/{{ tenant.slug }}/settings">
+    <label>Display name <input name="display_name" value="{{ tenant.display_name }}"></label>
+    <label>Base URL <input name="base_url" value="{{ base_url }}"></label>
+    <label>API key <input name="api_key" type="password" autocomplete="off"{% if saved.api_key %} placeholder="{{ placeholder }}"{% endif %}></label>
+    <label>Client ID <input name="client_id" type="password" autocomplete="off"{% if saved.client_id %} placeholder="{{ placeholder }}"{% endif %}></label>
+    <label>Username <input name="username" type="password" autocomplete="off"{% if saved.username %} placeholder="{{ placeholder }}"{% endif %}></label>
+    <label>Password <input name="password" type="password" autocomplete="off"{% if saved.password %} placeholder="{{ placeholder }}"{% endif %}></label>
+    <button type="submit">Save settings</button>
+  </form>
+</details>
 {% endblock %}
