@@ -75,6 +75,25 @@ def test_files_page_sizes_are_human_readable(seeded_client):
     assert ">8 B<" in page.text  # the 8-byte jsonl page file
 
 
+def test_files_page_collapses_large_groups(seeded_client):
+    tables = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    stage = tables / "company_pay_statements"
+    for i in range(2, 13):
+        (stage / f"company_pay_statements.{i:05d}.CABIWK.p{i:04d}.jsonl").write_text('{"a":1}\n')
+    page = seeded_client.get("/tenants/retail-department/files")
+    assert page.status_code == 200
+    # the 12-file group is collapsed, the single-file group is not
+    assert page.text.count("<details") == 1
+    assert "12 files · click to expand" in page.text
+    # collapsed rows are still in the markup
+    assert "company_pay_statements.00012.CABIWK.p0012.jsonl" in page.text
+    assert "company_pay_statements <small>· 12 files</small>" in page.text
+    assert "paygroup_payperiods <small>· 1 file</small>" in page.text
+
+
 def test_files_page_empty_tenant_renders(client):
     client.post("/tenants/new", data={
         "display_name": "Retail Department",

@@ -17,7 +17,7 @@ from console import appsettings, config, extractfiles, registry, runner, secrets
 
 router = APIRouter()
 
-PLACEHOLDER = "saved — leave blank to keep"
+PLACEHOLDER = "saved · leave blank to keep"
 
 # form field name -> secrets.toml key, for the four secret inputs
 SECRET_FIELDS = (
@@ -404,6 +404,15 @@ def tenant_file_data(request: Request, slug: str, file: str = Query(...)):
 @router.get("/files-static/{name:path}")
 def files_static(name: str):
     root = (config.CONSOLE_DIR / "static" / "perspective").resolve()
+    candidate = (root / name).resolve()
+    if not candidate.is_relative_to(root) or not candidate.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(candidate)
+
+
+@router.get("/brand-static/{name:path}")
+def brand_static(name: str):
+    root = (config.CONSOLE_DIR / "static" / "brand").resolve()
     candidate = (root / name).resolve()
     if not candidate.is_relative_to(root) or not candidate.is_file():
         raise HTTPException(status_code=404)
