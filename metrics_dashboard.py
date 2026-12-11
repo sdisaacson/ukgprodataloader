@@ -133,6 +133,8 @@ def _(conn, mo, pipeline_filter, refresh_btn, stage_filter, status_filter):
 
 @app.cell
 def _(df, mo):
+    from console.extractfiles import format_bytes
+
     if df.empty:
         mo.stop(
             True,
@@ -147,7 +149,6 @@ def _(df, mo):
         step_df[step_df["step"] == "extract"]["total_rows"].sum()
     )
     total_bytes = job_df["file_size_bytes"].sum()
-    total_mb = total_bytes / (1024 * 1024) if total_bytes else 0.0
     failed_count = int(df["has_exception"].sum())
 
     mo.hstack(
@@ -159,7 +160,7 @@ def _(df, mo):
                 bordered=True,
             ),
             mo.stat(
-                value=f"{total_mb:,.2f} MB", label="Total Loaded Volume", bordered=True
+                value=format_bytes(total_bytes), label="Total Loaded Volume", bordered=True
             ),
             mo.stat(
                 value=f"{failed_count:,}",
@@ -173,11 +174,11 @@ def _(df, mo):
     )
     return (
         failed_count,
+        format_bytes,
         job_df,
         step_df,
         total_bytes,
         total_loads,
-        total_mb,
         total_rows_processed,
     )
 
@@ -295,16 +296,16 @@ def _(job_df, mo, px, step_df):
         job_plot_df["table_name"] = job_plot_df["step"].str.replace(
             "load_job:", "", regex=False
         )
-        job_plot_df["file_size_kb"] = job_plot_df["file_size_bytes"] / 1024.0
+        job_plot_df["file_size_mb"] = job_plot_df["file_size_bytes"] / (1024 * 1024)
 
         fig_jobs = px.bar(
             job_plot_df.sort_values("recorded_at"),
             x="recorded_at",
-            y="file_size_kb",
+            y="file_size_mb",
             color="table_name",
-            title="Load Job File Sizes Over Time (KB)",
+            title="Load Job File Sizes Over Time (MB)",
             labels={
-                "file_size_kb": "File Size (KB)",
+                "file_size_mb": "File Size (MB)",
                 "recorded_at": "Recorded At",
                 "table_name": "Table",
             },
