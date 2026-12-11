@@ -15,7 +15,7 @@
   {% for f in entries %}
   <tr>
     <td>{{ f.name }}</td>
-    <td>{{ f.size }}</td>
+    <td title="{{ f.size }} bytes">{{ f.size|filesize }}</td>
     <td><a href="/tenants/{{ tenant.slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
   </tr>
   {% endfor %}

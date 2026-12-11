@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from console import auth, config, routes
+from console import auth, config, extractfiles, routes
 
 
 class _SessionGate:
@@ -70,6 +70,7 @@ def create_app(
     settings_file = settings_file if settings_file is not None else config.SETTINGS_FILE
     app_password = auth.get_password()
     templates = Jinja2Templates(directory=config.TEMPLATES_DIR)
+    templates.env.filters["filesize"] = extractfiles.format_bytes
 
     app = FastAPI(
         title="UKG Extracts Console",

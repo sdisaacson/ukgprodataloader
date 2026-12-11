@@ -59,6 +59,22 @@ def test_files_page_lists_completed_data(seeded_client):
     assert "company_pay_statements.00001.CABIWK.p0001.jsonl" in page.text
 
 
+def test_files_page_sizes_are_human_readable(seeded_client):
+    from console.extractfiles import format_bytes
+
+    tables = (
+        pathlib.Path(seeded_client.app.state.settings_file).parent
+        / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    f = tables / "paygroup_payperiods" / "paygroup_payperiods.csv"
+    f.write_text("a,b\n1,2\n" + "pad," + "x" * 2556 + "\n")  # 2569 bytes -> "2.5 KB"
+    page = seeded_client.get("/tenants/retail-department/files")
+    assert page.status_code == 200
+    assert format_bytes(f.stat().st_size) in page.text
+    assert f'title="{f.stat().st_size} bytes"' in page.text
+    assert ">8 B<" in page.text  # the 8-byte jsonl page file
+
+
 def test_files_page_empty_tenant_renders(client):
     client.post("/tenants/new", data={
         "display_name": "Retail Department",
