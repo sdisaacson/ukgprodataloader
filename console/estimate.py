@@ -64,9 +64,10 @@ class EstHandle:
 # Live estimates by slug; the watcher removes the entry when it finalizes.
 ESTIMATES: dict[str, EstHandle] = {}
 
-# Routes are sync `def` (FastAPI threadpool); the lock makes the guard ->
-# ESTIMATES-registration sequence atomic, like runner.START_LOCK.
-EST_LOCK = threading.Lock()
+# ONE shared start lock, borrowed from runner: guard -> status-write ->
+# registration must be atomic across BOTH start paths, or an estimate and a
+# run for the same tenant can each pass the other's live-check concurrently.
+START_LOCK = runner.START_LOCK
 
 # Route tests monkeypatch this to a stub command.
 DEFAULT_CMD: list[str] | None = None
@@ -161,7 +162,7 @@ def start_estimate(
 ) -> EstStatus:
     """Launch the estimate worker for one tenant; EstError on refusal."""
     tenant_dir = Path(tenants_root) / slug
-    with EST_LOCK:  # guard -> ESTIMATES registration must be atomic
+    with START_LOCK:  # shared with start_run: guard -> spawn must be atomic across both paths
         if effective_status(tenant_dir).state == "estimating":
             raise EstError("already-estimating", f"tenant {slug} is already estimating")
         if runner.effective_status(tenant_dir).state == "running":

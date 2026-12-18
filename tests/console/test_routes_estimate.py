@@ -159,7 +159,7 @@ def test_report_page_states(client, tmp_path, monkeypatch):
     assert page.status_code == 200
     for needle in ("paygroup_payperiod.csv", "pay_register", "payroll_deductions.csv",
                    "employee_job_history_details", "≥", "4,312", "1,620",
-                   "ALPHA", "BETA", "API requests used",
+                   "ALPHA", "BETA", "API requests used", "all calendar pay groups",
                    CANNED_REPORT["generated_at"], "/tenants/retail-department"):
         assert needle in page.text, f"missing {needle!r} on the report page"
 

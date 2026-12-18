@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -124,6 +125,28 @@ def test_start_run_refused_while_estimating(tmp_tenant, monkeypatch):
         assert exc.value.reason == "estimate-active"
     finally:
         kill_estimate(tmp_tenant)
+
+
+def test_start_paths_share_one_lock(tmp_tenant, monkeypatch):
+    """Both start paths serialize on one lock: while a start holds it, the
+    other path cannot slip past its guard (no concurrent run + estimate)."""
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    outcome = {}
+
+    def other_start():
+        try:
+            outcome["state"] = start(tmp_tenant).state
+        except EstError as exc:
+            outcome["error"] = exc.reason
+
+    with runner.START_LOCK:  # a start (either kind) is in progress
+        t = threading.Thread(target=other_start)
+        t.start()
+        t.join(1.0)
+        assert t.is_alive(), "start_estimate slipped past the shared start lock"
+    t.join(15)
+    assert "state" in outcome  # it proceeded once the lock was released
+    kill_estimate(tmp_tenant)
 
 
 def test_invalid_dates_change_nothing(tmp_tenant):

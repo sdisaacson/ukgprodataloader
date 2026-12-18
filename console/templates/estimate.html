@@ -28,7 +28,8 @@
         <td>{{ "{:,}".format(report.calendar.rows_total) }}</td>
         <td>full calendar pull (not date-filtered), {{ report.calendar.pages }} pages ·
             {{ report.calendar.in_range_pay_dates }} in-range pay dates ·
-            pay groups in range: {{ report.calendar.in_range_pay_groups | join(", ") }}</td>
+            pay groups in range: {{ report.calendar.in_range_pay_groups | join(", ") }} ·
+            all calendar pay groups: {{ report.calendar.all_pay_groups | join(", ") }}</td>
       </tr>
       <tr>
         <td>company_pay_statements *.jsonl</td>
