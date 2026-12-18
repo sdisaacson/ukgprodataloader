@@ -29,6 +29,7 @@
   <form method="post" action="/tenants/{{ tenant.slug }}/run">
     <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
     <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
+    <button type="submit" class="secondary" formaction="/tenants/{{ tenant.slug }}/estimate">Estimate rows</button>
     <button type="submit">Run</button>
   </form>
   {% if status.state == "running" %}

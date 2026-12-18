@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Row estimate · {{ tenant.display_name }} · UKG Extracts Console{% endblock %}
+{% block head %}
+{% if status.state == "estimating" %}<meta http-equiv="refresh" content="5">{% endif %}
+{% endblock %}
+{% block content %}
+<h1>Row estimate · {{ tenant.display_name }} <small>({{ tenant.slug }})</small></h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<p>
+  <span class="chip {{ status.state }}">{{ status.state }}</span>
+  {%- if status.started %} <small>started {{ status.started }}</small>{% endif %}
+  {%- if status.ended %} <small>ended {{ status.ended }}</small>{% endif %}
+  {%- if status.reason %} <span class="error">(reason: {{ status.reason }})</span>{% endif %}
+</p>
+<p><a href="/tenants/{{ tenant.slug }}">← back to {{ tenant.display_name }}</a></p>
+
+{% if report %}
+<div class="card">
+  <p><strong>{{ report.start }} → {{ report.end }}</strong></p>
+  <table>
+    <thead>
+      <tr><th>file</th><th>expected rows</th><th>basis</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>paygroup_payperiod.csv</td>
+        <td>{{ "{:,}".format(report.calendar.rows_total) }}</td>
+        <td>full calendar pull (not date-filtered), {{ report.calendar.pages }} pages ·
+            {{ report.calendar.in_range_pay_dates }} in-range pay dates ·
+            pay groups in range: {{ report.calendar.in_range_pay_groups | join(", ") }}</td>
+      </tr>
+      <tr>
+        <td>company_pay_statements *.jsonl</td>
+        <td>{{ "{:,}".format(report.pay_statements.rows_total) }}</td>
+        <td>{% for g in report.pay_statements.groups %}{{ g.pay_group }}:
+            {{ "{:,}".format(g.rows) }} ({{ g.pages }} pages){% if not loop.last %} · {% endif %}{% endfor %}
+            {%- if report.pay_statements.empty_groups %}{{ "; " if report.pay_statements.groups else "" }}{{ report.pay_statements.empty_groups | join(", ") }}: 0 expected{% endif %}</td>
+      </tr>
+      <tr>
+        <td>pay_register.csv</td>
+        <td>{{ "{:,}".format(report.pay_register.rows) }}</td>
+        <td>exact — walked for unique employee IDs ({{ report.pay_register.unique_employees }})</td>
+      </tr>
+      <tr>
+        <td>payroll_deductions.csv</td>
+        <td>{{ "{:,}".format(report.payroll_deductions.rows) }}</td>
+        <td>Link-header totals per in-range pay date</td>
+      </tr>
+      {% for name in report.employee_files.files %}
+      <tr>
+        <td>{{ name }}.csv</td>
+        <td>≥ {{ "{:,}".format(report.employee_files.minimum_rows) }}</td>
+        <td>minimum: one row per unique employee{% if name == "employee_job_history_details" %} — usually more (one per job event){% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><small>API requests used {{ "{:,}".format(report.api_requests) }} · generated {{ report.generated_at }}</small></p>
+</div>
+{% elif status.state == "estimating" %}
+<p>Estimating… this page refreshes every 5 seconds.</p>
+{% else %}
+<p>No estimate yet. Start one from the tenant page.</p>
+{% endif %}
+{% endblock %}
