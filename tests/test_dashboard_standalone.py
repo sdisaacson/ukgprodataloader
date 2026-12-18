@@ -76,3 +76,42 @@ def test_console_runner_default_targets_canonical_pipeline():
     match = re.search(r'repo_root / "([^"]+\.py)"', inspect.getsource(runner_mod))
     assert match, "runner default command not found"
     assert match.group(1) == "ukg_extract_pipeline_dashboard.py"
+
+
+def test_request_hook_prints_one_line(capsys):
+    """One line per response: method, path+query, status, elapsed ms — nothing else."""
+    from datetime import timedelta
+
+    import requests as rq
+
+    from ukg_extract_pipeline_dashboard import _log_request_response
+
+    req = rq.Request(
+        method="GET",
+        url="https://tenant.example.ultipro.com/payroll/v1/pay-register?payDate=2026-12-04&per_Page=500",
+    ).prepare()
+    resp = rq.Response()
+    resp.status_code = 200
+    resp.request = req
+    resp.elapsed = timedelta(milliseconds=312)
+    _log_request_response(resp)
+
+    failing = rq.Response()
+    failing.status_code = 429
+    failing.request = req
+    failing.elapsed = timedelta(milliseconds=88)
+    _log_request_response(failing)
+
+    assert capsys.readouterr().out == (
+        "GET /payroll/v1/pay-register?payDate=2026-12-04&per_Page=500 -> 200 (312ms)\n"
+        "GET /payroll/v1/pay-register?payDate=2026-12-04&per_Page=500 -> 429 (88ms)\n"
+    )
+
+
+def test_client_session_logs_every_request(monkeypatch):
+    """The shared client's session carries the hook, so every stage logs."""
+    monkeypatch.setenv("UKG_BASE_URL", "https://tenant.example.ultipro.com")
+    client = _client()
+    from ukg_extract_pipeline_dashboard import _log_request_response
+
+    assert client.session.hooks["response"] == [_log_request_response]

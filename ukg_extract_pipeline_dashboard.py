@@ -215,6 +215,21 @@ def _range() -> tuple:
     return _RANGE["start"], _RANGE["end"]
 
 
+def _log_request_response(response, *args, **kwargs) -> None:
+    """Print one line per UKG API response: METHOD path+query -> status (ms).
+
+    Requests response hook on the shared client's session, so every extraction
+    stage (and estimate runs) leaves a progress trace on stdout. Headers and
+    bodies are never logged — the line carries only method, path + query
+    params, status code, and elapsed milliseconds.
+    """
+    print(
+        f"{response.request.method} {response.request.path_url} -> "
+        f"{response.status_code} ({int(response.elapsed.total_seconds() * 1000)}ms)",
+        flush=True,
+    )
+
+
 def _client() -> RESTClient:
     """RESTClient with the tenant headers + Basic auth from secrets."""
     base_url = _secret_or_none("UKG_BASE_URL")
@@ -231,7 +246,7 @@ def _client() -> RESTClient:
     if partner_id:
         # internal request tracking only; optional, never affects behavior
         headers["partner-id"] = partner_id
-    return RESTClient(
+    client = RESTClient(
         base_url=base_url,
         headers=headers,
         auth=HttpBasicAuth(
@@ -239,6 +254,10 @@ def _client() -> RESTClient:
             password=dlt.secrets["UKG_PASSWORD"],
         ),
     )
+    # fires before raise_for_status, so failed statuses log too; assigned (not
+    # appended) because each _client() call builds a fresh Session
+    client.session.hooks["response"] = [_log_request_response]
+    return client
 
 
 class _FileJsonEncoder(json.JSONEncoder):
