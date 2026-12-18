@@ -1,13 +1,28 @@
 """Row-estimate worker: read-only UKG API walk → estimate.json.
 
 Spawned by console/estimate.py; run via `python -m console.estimate_worker`
-with cwd + DLT_HOME = tenant dir.
+with cwd + DLT_HOME = tenant dir. Endpoints, auth, and pagination semantics
+come from the canonical pipeline module — the estimate cannot drift from what
+a run would actually request.
 """
 
 import urllib.parse
 from collections.abc import Callable
 
+from dlt.common.pendulum import pendulum
+from dlt.sources.helpers.rest_client.paginators import HeaderLinkPaginator
+
+from ukg_extract_pipeline_dashboard import UKG_DATE_FMT, _in_range
+
 DEFAULT_PER_PAGE = 500
+
+# the four per-employee stages (pipeline stage order); each reports a minimum
+EMPLOYEE_FILE_STAGES = (
+    "employee_employment_details",
+    "employee_job_history_details",
+    "employee_compensation_details",
+    "person_details",
+)
 
 
 def last_page_from_links(links: dict) -> int | None:
@@ -64,3 +79,186 @@ def binary_search_last_page(
         else:
             lo = mid
     return lo, per_page
+
+
+class CountingClient:
+    """Wraps a dlt RESTClient, counting every API request it issues."""
+
+    def __init__(self, rest):
+        self.rest = rest
+        self.count = 0
+
+    def paginate(self, path, params=None, paginator=None):
+        for page in self.rest.paginate(path, params=params, paginator=paginator):
+            self.count += 1
+            yield page
+
+    def get(self, path, params=None):
+        self.count += 1
+        return self.rest.get(path, params=params)
+
+    def post(self, path, json=None):
+        self.count += 1
+        return self.rest.post(path, json=json)
+
+
+def _statement_fetch(client: CountingClient, body: dict, first_page: list):
+    """fetch_page(n) for the pay-statements binary search; page 1 is memoized
+    from the initial POST so the search's internal fetch(1) costs nothing."""
+    memo: dict[int, list] = {1: first_page}
+
+    def fetch_page(n: int) -> list:
+        if n not in memo:
+            memo[n] = client.post(
+                "payroll/v1/companies/pay-statements", json={**body, "page": n}
+            ).json()
+        return memo[n]
+
+    return fetch_page
+
+
+def build_report(client, start, end) -> dict:
+    """Walk the UKG API (read-only) and return the per-file row estimate.
+
+    `start`/`end` are pendulum datetimes; `client` is a CountingClient (tests
+    duck-type it). One print per stage — these land in estimate.log.
+    """
+    start_s, end_s = start.strftime(UKG_DATE_FMT), end.strftime(UKG_DATE_FMT)
+
+    # stage 1: full calendar pull (not date-filtered — a run's CSV holds it all)
+    groups_all: set = set()
+    groups_in: set = set()
+    dates_in: set = set()
+    cal_rows = cal_pages = 0
+    for page in client.paginate(
+        "payroll/v1/paygroup-payperiods",
+        params={"per_Page": DEFAULT_PER_PAGE, "page": 1},
+        paginator=HeaderLinkPaginator(),
+    ):
+        cal_pages += 1
+        cal_rows += len(page)
+        for row in page:
+            pg, pd = row.get("payGroup"), row.get("payDate")
+            if pg:
+                groups_all.add(pg)
+            if pd and _in_range(pd, start, end):
+                dates_in.add(pd)
+                if pg:
+                    groups_in.add(pg)
+    print(
+        f"estimate: calendar {cal_pages} pages, {cal_rows} rows, "
+        f"{len(groups_all)} groups, {len(dates_in)} in-range pay dates",
+        flush=True,
+    )
+
+    sorted_groups = sorted(groups_all)
+    sorted_dates = sorted(dates_in)
+
+    # stage 2: pay statements per calendar group (the run fans out on ALL of
+    # them; the body's dates do the filtering — empties land in empty_groups)
+    stmt_groups: list[dict] = []
+    stmt_empty: list[str] = []
+    stmt_total = 0
+    for pay_group in sorted_groups:
+        body = {
+            "startDate": start_s,
+            "endDate": end_s,
+            "payGroup": pay_group,
+            "page": 1,
+            "per_Page": DEFAULT_PER_PAGE,
+            "pagesCount": 1,
+        }
+        first = client.post("payroll/v1/companies/pay-statements", json=body).json()
+        if not first:
+            stmt_empty.append(pay_group)
+            continue
+        pages, rows_last = binary_search_last_page(
+            _statement_fetch(client, body, first)
+        )
+        rows = total_from_last_page(rows_last, pages)
+        stmt_groups.append({"pay_group": pay_group, "rows": rows, "pages": pages})
+        stmt_total += rows
+    print(
+        f"estimate: pay statements {len(stmt_groups)} groups with rows, "
+        f"{len(stmt_empty)} empty, {stmt_total} rows total",
+        flush=True,
+    )
+
+    # stage 3: pay register walked fully (rows yield the unique employee set
+    # that stages 6-9's minimum depends on), so its count is exact
+    employee_ids: set = set()
+    reg_rows = reg_pages = 0
+    for pay_date in sorted_dates:
+        for page in client.paginate(
+            "payroll/v1/pay-register",
+            params={"payDate": pay_date, "per_Page": DEFAULT_PER_PAGE, "page": 1},
+            paginator=HeaderLinkPaginator(),
+        ):
+            reg_pages += 1
+            reg_rows += len(page)
+            for row in page:
+                eid = row.get("employeeId")
+                if eid:
+                    employee_ids.add(eid)
+    print(
+        f"estimate: pay register {reg_pages} pages, {reg_rows} rows, "
+        f"{len(employee_ids)} unique employees",
+        flush=True,
+    )
+
+    # stage 4: deductions via Link-header math (page 1 -> rel="last" -> last
+    # page); no rel="last" means an exact rel="next" walk
+    ded_rows = 0
+    for pay_date in sorted_dates:
+        params = {"payDate": pay_date, "per_Page": DEFAULT_PER_PAGE, "page": 1}
+        resp = client.get("payroll/v1/payroll-deductions-history", params)
+        last = last_page_from_links(resp.links)
+        if last is None:
+            for page in client.paginate(
+                "payroll/v1/payroll-deductions-history",
+                params=params,
+                paginator=HeaderLinkPaginator(),
+            ):
+                ded_rows += len(page)
+        elif last == 1:
+            ded_rows += len(resp.json())
+        else:
+            last_resp = client.get(
+                "payroll/v1/payroll-deductions-history", {**params, "page": last}
+            )
+            ded_rows += total_from_last_page(len(last_resp.json()), last)
+    print(f"estimate: payroll deductions {ded_rows} rows", flush=True)
+
+    # stages 6-9: one GET per employee per endpoint in a real run, >= 1 row
+    # each — reported as a minimum, costing the estimate zero requests
+    print(
+        f"estimate: employee files >= {len(employee_ids)} rows each "
+        f"(minimum: one per unique employee), no requests",
+        flush=True,
+    )
+
+    return {
+        "generated_at": pendulum.now("UTC").isoformat(),
+        "start": start_s,
+        "end": end_s,
+        "api_requests": client.count,
+        "calendar": {
+            "rows_total": cal_rows,
+            "pages": cal_pages,
+            "in_range_pay_dates": len(dates_in),
+            "in_range_pay_groups": sorted(groups_in),
+            "all_pay_groups": sorted_groups,
+        },
+        "pay_statements": {
+            "groups": stmt_groups,
+            "empty_groups": stmt_empty,
+            "rows_total": stmt_total,
+        },
+        "pay_register": {
+            "rows": reg_rows,
+            "pages": reg_pages,
+            "unique_employees": len(employee_ids),
+        },
+        "payroll_deductions": {"rows": ded_rows},
+        "employee_files": {"minimum_rows": len(employee_ids), "files": list(EMPLOYEE_FILE_STAGES)},
+    }
