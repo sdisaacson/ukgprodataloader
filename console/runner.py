@@ -284,6 +284,11 @@ def start_run(
     with START_LOCK:  # guard -> RUNS registration must be atomic (double-start TOCTOU)
         if effective_status(tenant_dir).state == "running":
             raise RunError("already-running", f"tenant {slug} is already running")
+        # Lazy import: console.estimate imports runner at module top.
+        from console.estimate import effective_status as _estimate_status
+
+        if _estimate_status(tenant_dir).state == "estimating":
+            raise RunError("estimate-active", f"an estimate is running for {slug}")
         running_others = sum(
             1
             for entry in Path(tenants_root).iterdir()
