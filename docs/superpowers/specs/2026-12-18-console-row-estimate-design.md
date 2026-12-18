@@ -1,7 +1,7 @@
 # Console: row-estimate button and report page
 
 **Date:** 2026-12-18
-**Status:** proposed
+**Status:** approved 2026-12-18
 
 ## Intent
 

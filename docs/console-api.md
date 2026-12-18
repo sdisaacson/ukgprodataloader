@@ -10,7 +10,7 @@ raw routes outside the app's auth dependency, so the console disables them
 `test_docs_and_openapi_are_disabled`). There is no machine-readable schema by design; this
 document is the contract.
 
-Last verified against `main` 2026-12-10.
+Last verified against `main` 2026-12-18.
 
 ## Auth model
 
@@ -43,6 +43,8 @@ Last verified against `main` 2026-12-10.
 | POST | `/tenants/{slug}/settings` | yes | update display name / base URL / credentials |
 | POST | `/tenants/{slug}/run` | yes | start a pipeline run |
 | POST | `/tenants/{slug}/cancel` | yes | cancel a running pipeline |
+| POST | `/tenants/{slug}/estimate` | yes | start a read-only row estimate (UKG API walk) |
+| GET | `/tenants/{slug}/estimate` | yes | row-estimate report page (auto-refreshes while estimating) |
 | GET / POST | `/settings` | yes | app settings: extracts root + concurrency cap |
 
 ## Conventions
@@ -144,6 +146,49 @@ Unknown slug → `404` before the filesystem is touched.
   `N stages done · last: <stage> at <time>` from the tenant's metrics DB — frozen after the run
   ends, absent without error if the DB doesn't exist. The full log stays on disk at
   `console/tenants/<slug>/run.log` (deliberately not rendered).
+
+### `POST /tenants/{slug}/estimate`
+
+Form fields: `start_date`, `end_date` (identical semantics to `/run`: both → env in UKG
+format; neither → last 30 UTC days; exactly one → ignored).
+
+- Success → `302 /tenants/{slug}/estimate` — the report page, which shows `estimating` and
+  meta-refreshes every 5 s until the worker finishes.
+- Errors → `302` with `?error=` one of: `already-estimating` (double-start is prevented
+  atomically), `run-active` (the tenant's run must finish first — an estimate and a run never
+  hit the API together), `invalid dates` (malformed pair, validated before any state changes).
+  The mirror rule: `POST /tenants/{slug}/run` while an estimate is live → `?error=estimate-active`.
+
+Side effects: truncates `estimate.log`; writes `estimate.status` (`estimating`, pid,
+started-at); spawns `.venv/bin/python -m console.estimate_worker` as a detached process group
+with `DLT_HOME` pointed at the tenant dir. The worker is read-only — it requests the UKG API
+and writes only the estimate files (below); it never touches extract files or `config.toml`.
+
+### `GET /tenants/{slug}/estimate`
+
+The row-estimate report: expected row counts per extract file in pipeline stage order, each
+with its basis (full calendar pull; per-group pay-statement binary search of the last
+non-empty page; exact pay-register walk; Link-header deduction totals; minimum-per-unique-
+employee for the four employee files), plus the range, the number of API requests the estimate
+used, and when it was generated. While the worker runs, the page meta-refreshes every 5 s;
+with no report yet it renders a "No estimate yet" note. The last report stays viewable from
+`estimate.json` in the tenant dir until the next estimate replaces it. Unknown slug → `404`
+before the filesystem is touched.
+
+## Estimate lifecycle guarantees
+
+- **State machine** (in `estimate.status` per tenant): `idle → estimating → done | failed`.
+  `done` ⇔ exit code 0; `failed` carries the non-zero exit code, or `reason: "app-restarted"`
+  / `"spawn-failed"`. There is no `cancelled` state — estimates are not cancellable (v1).
+- **Mutual exclusion.** An estimate refuses (`run-active`) while that tenant's run is live,
+  and a run refuses (`estimate-active`) while an estimate is live. Estimates do not count
+  against the cross-tenant concurrency cap.
+- **Restart safety.** Same ruling as runs: a dead-pid `estimating` status finalizes as
+  `failed` with `reason: "app-restarted"` on the next status read, so the report page can
+  never spin forever.
+- **Artifacts.** `estimate.json` (the last report, atomically replaced), `estimate.log`
+  (worker stdout — one stage line per stage plus a summary), and `estimate.status` — all in
+  the tenant dir.
 
 ## Runnable examples
 
