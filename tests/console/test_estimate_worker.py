@@ -1,7 +1,10 @@
 # tests/console/test_estimate_worker.py
 """Unit tests for the estimate worker's pagination math (no HTTP)."""
+import json
+
 import pendulum
 
+from console import estimate_worker
 from console.estimate_worker import (
     binary_search_last_page,
     build_report,
@@ -215,3 +218,19 @@ def test_employee_id_deduped_across_dates():
 
     assert report["pay_register"]["unique_employees"] == 1
     assert report["employee_files"]["minimum_rows"] == 1
+
+
+def test_main_writes_report_atomically(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fake_range = lambda: (pendulum.parse("2026-11-19T00:00:00.000Z"),
+                          pendulum.parse("2026-12-19T23:59:59.000Z"))
+    monkeypatch.setattr("ukg_extract_pipeline_dashboard._range", fake_range)
+    monkeypatch.setattr("ukg_extract_pipeline_dashboard._client", lambda: object())
+    monkeypatch.setattr(estimate_worker, "build_report",
+                        lambda client, start, end: {"api_requests": 5, "marker": True})
+
+    assert estimate_worker.main() == 0
+
+    report = json.loads((tmp_path / "estimate.json").read_text())
+    assert report == {"api_requests": 5, "marker": True}
+    assert not list(tmp_path.glob("estimate.json.tmp"))

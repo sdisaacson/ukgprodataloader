@@ -6,8 +6,12 @@ come from the canonical pipeline module — the estimate cannot drift from what
 a run would actually request.
 """
 
+import json
+import os
+import sys
 import urllib.parse
 from collections.abc import Callable
+from pathlib import Path
 
 from dlt.common.pendulum import pendulum
 from dlt.sources.helpers.rest_client.paginators import HeaderLinkPaginator
@@ -262,3 +266,27 @@ def build_report(client, start, end) -> dict:
         "payroll_deductions": {"rows": ded_rows},
         "employee_files": {"minimum_rows": len(employee_ids), "files": list(EMPLOYEE_FILE_STAGES)},
     }
+
+
+def _write_report(path: Path, report: dict) -> None:
+    """Atomic write: a run or reader must never see a half-written report."""
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def main() -> int:
+    # lazy imports: the worker process resolves tenant credentials and the
+    # range exactly as a run does (DLT_HOME + START_DATE/END_DATE env), and
+    # tests can patch both on the dashboard module
+    from ukg_extract_pipeline_dashboard import _client, _range
+
+    start, end = _range()
+    report = build_report(CountingClient(_client()), start, end)
+    _write_report(Path("estimate.json"), report)
+    print(f"estimate done: {report['api_requests']} api requests -> estimate.json", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
