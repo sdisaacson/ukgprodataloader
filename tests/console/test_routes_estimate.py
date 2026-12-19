@@ -113,11 +113,11 @@ def create_retail(client) -> None:
     assert r.status_code == 302, r.text
 
 
-def test_button_sits_between_end_date_and_run(client):
+def test_estimate_button_removed_from_tenant_page(client):
     create_retail(client)
     page = client.get("/tenants/retail-department").text
-    assert page.index('name="end_date"') < page.index("Estimate rows") < page.index(">Run</button>")
-    assert 'formaction="/tenants/retail-department/estimate"' in page
+    assert "Estimate rows" not in page
+    assert "formaction" not in page
 
 
 def test_estimate_post_starts_and_redirects_to_report(client, tmp_path, monkeypatch):
