@@ -139,3 +139,69 @@ def test_fan_out_params_ask_for_per_page_1000(monkeypatch):
     list(m.person_details())
     assert client.params_seen
     assert all(p["per_Page"] == m.PER_PAGE for p in client.params_seen)
+
+
+def test_worker_count_reads_env(monkeypatch):
+    import ukg_extract_pipeline_dashboard as m
+
+    monkeypatch.delenv("UKG_EXTRACT_WORKERS", raising=False)
+    assert m._worker_count() == 8
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "3")
+    assert m._worker_count() == 3
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "junk")
+    assert m._worker_count() == 8
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "0")
+    assert m._worker_count() == 1
+
+
+def test_map_concurrent_yields_in_submission_order():
+    """Slow items first must still come back first: order is by input, not finish."""
+    import time
+
+    import ukg_extract_pipeline_dashboard as m
+
+    def work(n):
+        time.sleep(0.05 if n == 0 else 0.0)
+        return n * 10
+
+    assert list(m._map_concurrent(work, list(range(8)), max_workers=4)) == [
+        n * 10 for n in range(8)
+    ]
+
+
+def test_worker_exception_propagates_and_cancels():
+    import ukg_extract_pipeline_dashboard as m
+
+    started = []
+
+    def work(n):
+        started.append(n)
+        if n == 0:
+            raise RuntimeError("worker boom")
+        return n
+
+    try:
+        list(m._map_concurrent(work, list(range(50)), max_workers=2))
+        raised = False
+    except RuntimeError as exc:
+        raised = "worker boom" in str(exc)
+    assert raised
+    assert len(started) <= 3  # the two in flight plus at most one queued race
+
+
+def test_generator_close_cancels_queued_work():
+    import time
+
+    import ukg_extract_pipeline_dashboard as m
+
+    started = []
+
+    def work(n):
+        started.append(n)
+        time.sleep(0.02)
+        return n
+
+    gen = m._map_concurrent(work, list(range(100)), max_workers=2)
+    next(gen)
+    gen.close()
+    assert len(started) <= 4  # queued items were cancelled, not run

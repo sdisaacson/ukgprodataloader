@@ -35,8 +35,10 @@ Usage:
 
 import csv
 import json
+import os
 import re
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -286,6 +288,36 @@ def _fetch_all(client: RESTClient, path: str, params: dict) -> Iterator[dict]:
     for page in client.paginate(path, params=params, paginator=HeaderLinkPaginator()):
         for row in page:
             yield _flatten_for_file(decimalize_money(row))
+
+
+def _worker_count() -> int:
+    """Thread pool size from UKG_EXTRACT_WORKERS (default 8, minimum 1)."""
+    try:
+        return max(1, int(os.environ.get("UKG_EXTRACT_WORKERS", "8")))
+    except ValueError:
+        return 8
+
+
+def _map_concurrent(
+    fn: Callable[[Any], Any], items: Sequence[Any], max_workers: int | None = None
+) -> Iterator[Any]:
+    """Run fn(item) over a bounded thread pool, yielding in submission order.
+
+    The first worker exception cancels every not-yet-started future before it
+    re-raises; a consumer abandoning the generator cancels the rest and lets
+    the in-flight work finish inside the executor shutdown.
+    """
+    workers = _worker_count() if max_workers is None else max_workers
+    workers = max(1, min(workers, len(items) or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(fn, item) for item in items]
+        try:
+            for future in futures:
+                yield future.result()
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
 
 
 def _in_range(date_str: str, start, end) -> bool:
