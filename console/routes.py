@@ -141,8 +141,11 @@ def tenant_page(request: Request, slug: str, error: str = ""):
             "placeholder": PLACEHOLDER,
             "status": status,
             "milestones": runner.read_milestones(tenant_dir, status.started),
-            "default_start": (today - timedelta(days=30)).isoformat(),
-            "default_end": today.isoformat(),
+            # prefill the form with this (or the last) run's range so the
+            # inputs don't snap back to defaults after a run; a tenant that
+            # never ran keeps the today-30/today defaults
+            "default_start": status.start_date or (today - timedelta(days=30)).isoformat(),
+            "default_end": status.end_date or today.isoformat(),
         },
     )
 

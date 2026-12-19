@@ -35,6 +35,10 @@ class RunStatus:
     ended: str | None = None
     exit_code: int | None = None
     reason: str | None = None
+    # ISO days of the range this run pulls (resolved, so defaults included);
+    # None when the pipeline's own defaults applied (exactly one date given).
+    start_date: str | None = None
+    end_date: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -44,6 +48,8 @@ class RunStatus:
             "ended": self.ended,
             "exit_code": self.exit_code,
             "reason": self.reason,
+            "start_date": self.start_date,
+            "end_date": self.end_date,
         }
 
     @classmethod
@@ -55,6 +61,8 @@ class RunStatus:
             ended=data.get("ended"),
             exit_code=data.get("exit_code"),
             reason=data.get("reason"),
+            start_date=data.get("start_date"),
+            end_date=data.get("end_date"),
         )
 
 
@@ -180,6 +188,8 @@ def effective_status(tenant_dir: Path) -> RunStatus:
             started=status.started,
             ended=_now_iso(),
             reason="app-restarted",
+            start_date=status.start_date,
+            end_date=status.end_date,
         )
         write_status(tenant_dir, failed)
         return failed
@@ -223,7 +233,14 @@ def _note_cancelled(tenant_dir: Path) -> None:
         f.write(f"=== cancelled at {_now_iso()} ===\n")
 
 
-def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None:
+def _watch(
+    slug: str,
+    tenant_dir: Path,
+    handle: RunHandle,
+    started: str,
+    start_date: str | None,
+    end_date: str | None,
+) -> None:
     """Poll the run until exit, escalating a cancel to SIGKILL, then finalize."""
     try:
         deadline = None
@@ -248,13 +265,21 @@ def _watch(slug: str, tenant_dir: Path, handle: RunHandle, started: str) -> None
                 ended=_now_iso(),
                 exit_code=rc,
                 reason="cancelled" if final == "cancelled" else None,
+                start_date=start_date,
+                end_date=end_date,
             ),
         )
     finally:
         RUNS.pop(slug, None)
 
 
-def _finish_cancel(tenant_dir: Path, pid: int, started: str | None) -> None:
+def _finish_cancel(
+    tenant_dir: Path,
+    pid: int,
+    started: str | None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> None:
     """Orphan cancel: after the grace period, SIGKILL the group and mark cancelled."""
     time.sleep(GRACE_SECONDS)
     _kill_group(pid, signal.SIGKILL)
@@ -263,7 +288,15 @@ def _finish_cancel(tenant_dir: Path, pid: int, started: str | None) -> None:
     _note_cancelled(tenant_dir)
     write_status(
         tenant_dir,
-        RunStatus(state="cancelled", pid=pid, started=started, ended=_now_iso(), reason="cancelled"),
+        RunStatus(
+            state="cancelled",
+            pid=pid,
+            started=started,
+            ended=_now_iso(),
+            reason="cancelled",
+            start_date=start_date,
+            end_date=end_date,
+        ),
     )
 
 
@@ -300,9 +333,14 @@ def start_run(
             raise RunError("cap", f"concurrency cap of {cap} running tenants reached")
 
         date_env = _date_env(start_date, end_date)  # validate before any state change
+        start_day = date_env.get("START_DATE", "")[:10] or None
+        end_day = date_env.get("END_DATE", "")[:10] or None
         started = _now_iso()
         regenerate_config(tenant_dir, extracts_root)
-        write_status(tenant_dir, RunStatus(state="running", started=started))
+        write_status(
+            tenant_dir,
+            RunStatus(state="running", started=started, start_date=start_day, end_date=end_day),
+        )
 
         env = os.environ | {
             "DLT_HOME": str(tenant_dir),
@@ -323,19 +361,31 @@ def start_run(
         except OSError:
             write_status(
                 tenant_dir,
-                RunStatus(state="failed", started=started, ended=_now_iso(), reason="spawn-failed"),
+                RunStatus(
+                    state="failed",
+                    started=started,
+                    ended=_now_iso(),
+                    reason="spawn-failed",
+                    start_date=start_day,
+                    end_date=end_day,
+                ),
             )
             raise
 
         # The pid status is written before the watcher starts, so the watcher can
         # never be overtaken and leave a stale "running" status behind.
-        running = RunStatus(state="running", pid=popen.pid, started=started)
+        running = RunStatus(
+            state="running", pid=popen.pid, started=started, start_date=start_day, end_date=end_day
+        )
         write_status(tenant_dir, running)
         handle = RunHandle(popen=popen)
         RUNS[slug] = handle
 
     threading.Thread(
-        target=_watch, args=(slug, tenant_dir, handle, started), name=f"run-watch-{slug}", daemon=True
+        target=_watch,
+        args=(slug, tenant_dir, handle, started, start_day, end_day),
+        name=f"run-watch-{slug}",
+        daemon=True,
     ).start()
     return running
 
@@ -355,7 +405,7 @@ def cancel_run(*, tenants_root: Path, slug: str) -> RunStatus:
     _kill_group(status.pid, signal.SIGTERM)
     threading.Thread(
         target=_finish_cancel,
-        args=(tenant_dir, status.pid, status.started),
+        args=(tenant_dir, status.pid, status.started, status.start_date, status.end_date),
         name=f"run-cancel-{slug}",
         daemon=True,
     ).start()

@@ -347,3 +347,21 @@ def test_confirm_dialogs_focus_the_safe_action(client, monkeypatch):
     assert r.status_code == 302
     page = client.get("/tenants/retail-department").text
     assert '<button class="secondary" type="submit" autofocus>Keep running</button>' in page
+
+
+def test_tenant_page_keeps_chosen_dates_after_run(client, tmp_path):
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    r = client.post(
+        "/tenants/retail-department/run",
+        data={"start_date": "2021-01-01", "end_date": "2021-03-31"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 302
+    page = client.get("/tenants/retail-department").text
+    assert 'value="2021-01-01"' in page
+    assert 'value="2021-03-31"' in page
+    wait_for_state(tdir, "done")
+    page = client.get("/tenants/retail-department").text  # after finalization, too
+    assert 'value="2021-01-01"' in page
+    assert 'value="2021-03-31"' in page
