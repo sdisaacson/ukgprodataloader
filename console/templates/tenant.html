@@ -58,7 +58,7 @@
   </menu>
 </dialog>
 
-<script id="refresh-while-running" data-seconds="5">
+<script id="refresh-while-running">
   setInterval(() => {
     if (document.querySelector("dialog[open]")) return;  // never reload under an open dialog
     location.reload();
