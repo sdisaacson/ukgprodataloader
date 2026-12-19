@@ -22,11 +22,11 @@ def test_pay_group_slug_keeps_case_and_neutralises_path_characters():
 def test_page_filename_sorts_lexically_in_request_order():
     names = [
         m._page_filename(1, "SALW", 1),
-        m._page_filename(2, "SALW", 2),
-        m._page_filename(10, "RETAIL", 1),
+        m._page_filename(1, "SALW", 2),
+        m._page_filename(2, "RETAIL", 1),
     ]
     assert names[0] == "company_pay_statements.00001.SALW.p0001.jsonl"
-    assert sorted(names) == names
+    assert sorted(names) == names  # group order, then page order
 
 
 def test_stringify_top_level_money_keeps_types_by_depth():
@@ -133,7 +133,7 @@ def test_run_writes_one_file_per_page(tmp_path, monkeypatch):
 
     assert sorted(p.name for p in table_dir.glob("*.jsonl")) == [
         "company_pay_statements.00001.SALW.p0001.jsonl",
-        "company_pay_statements.00002.SALW.p0002.jsonl",
+        "company_pay_statements.00001.SALW.p0002.jsonl",
     ]
     assert summary["pages"] == 2
     assert summary["rows"] == 2
@@ -150,10 +150,11 @@ def test_trailing_empty_page_writes_no_file_and_leaves_no_gap(tmp_path, monkeypa
     )
     summary = m._run_company_pay_statements()
 
-    # the empty page produced no file, and RETAIL continued the sequence unbroken
+    # the empty page produced no file, and RETAIL (group 1, sorted first) and
+    # SALW (group 2) each index by their own group, pages gapless within it
     assert sorted(p.name for p in table_dir.glob("*.jsonl")) == [
-        "company_pay_statements.00001.SALW.p0001.jsonl",
-        "company_pay_statements.00002.RETAIL.p0001.jsonl",
+        "company_pay_statements.00001.RETAIL.p0001.jsonl",
+        "company_pay_statements.00002.SALW.p0001.jsonl",
     ]
     assert summary["pages"] == 2
 
@@ -166,7 +167,7 @@ def test_shorter_rerun_leaves_no_stale_page_files(tmp_path, monkeypatch):
         {"SALW": [[{"grosswagescurrent": 1.5}], [{"grosswagescurrent": 2.5}]]},
     )
     m._run_company_pay_statements()
-    stale = table_dir / "company_pay_statements.00002.SALW.p0002.jsonl"
+    stale = table_dir / "company_pay_statements.00001.SALW.p0002.jsonl"
     assert stale.exists()
 
     client.pages_by_group = {"SALW": [[{"grosswagescurrent": 3.5}]]}
@@ -207,6 +208,40 @@ def test_request_bodies_ask_for_per_page_1000(tmp_path, monkeypatch):
     )
     m._run_company_pay_statements()
     assert all(b["per_Page"] == 1000 for b in client.bodies)
+
+
+def test_concurrent_run_is_deterministic(tmp_path, monkeypatch):
+    """Two runs over the same data produce byte-identical filenames and counters."""
+    pages = {
+        "SALW": [[{"grosswagescurrent": 1.5}], [{"grosswagescurrent": 2.5}]],
+        "RETAIL": [[{"grosswagescurrent": 9.5}]],
+    }
+
+    def once():
+        client, table_dir = _stage_two_env(
+            monkeypatch, tmp_path, pages, pay_groups=("RETAIL", "SALW")
+        )
+        summary = m._run_company_pay_statements()
+        return summary, sorted(p.name for p in table_dir.glob("*.jsonl"))
+
+    first = once()
+    second = once()
+    assert first == second
+    assert first[0]["pages"] == 3 and first[0]["rows"] == 3
+
+
+def test_one_group_failing_fails_the_run(tmp_path, monkeypatch):
+    class _HalfBoom(_FakeClient):
+        def paginate(self, path, *, method, json, paginator):
+            if json["payGroup"] == "RETAIL":
+                raise RuntimeError("upstream 500")
+            yield from self.pages_by_group[json["payGroup"]]
+
+    monkeypatch.setattr(m, "_extract_root", lambda: tmp_path)
+    monkeypatch.setattr(m, "_client", lambda: _HalfBoom({"SALW": [[{"a": 1}]]}))
+    monkeypatch.setitem(m._CACHE, "pay_groups", ["RETAIL", "SALW"])
+    with pytest.raises(RuntimeError, match="upstream 500"):
+        m._run_company_pay_statements()
 
 
 def test_metric_rows_satisfy_dashboard_aggregations():

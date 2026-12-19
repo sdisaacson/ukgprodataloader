@@ -372,8 +372,9 @@ def _pay_group_slug(pay_group: str) -> str:
     return slug or "_"
 
 
-def _page_filename(sequence: int, pay_group: str, page: int) -> str:
-    return f"company_pay_statements.{sequence:05d}.{_pay_group_slug(pay_group)}.p{page:04d}.jsonl"
+def _page_filename(group_index: int, pay_group: str, page: int) -> str:
+    """group_index is the 1-based position of the pay group in sorted(pay_groups)."""
+    return f"company_pay_statements.{group_index:05d}.{_pay_group_slug(pay_group)}.p{page:04d}.jsonl"
 
 
 def _stringify_top_level_money(row: dict) -> dict:
@@ -437,66 +438,100 @@ def company_pay_statements() -> Iterator[dict]:
                 yield _flatten_for_file(decimalize_money(row))
 
 
+def _run_group_pages(
+    client: RESTClient,
+    start_s: str,
+    end_s: str,
+    table_dir: Path,
+    group_index: int,
+    pay_group: str,
+    progress: bool = False,
+) -> dict:
+    """Paginate one pay group (its own pages serial), writing each page file.
+
+    Returns {"pay_group", "group_index", "pages", "rows", "bytes"} for pages
+    actually written; the paginator's empty probe page writes nothing and has
+    no counter effect beyond advancing the page number, so filenames stay
+    gapless within the group. `progress` is accepted and ignored for per-page
+    lines: under concurrency they would interleave, so only the parent's
+    per-group done lines are printed.
+    """
+    body = {
+        "startDate": start_s,
+        "endDate": end_s,
+        "payGroup": pay_group,
+        "page": 1,
+        "per_Page": PER_PAGE,
+        "pagesCount": 1,
+    }
+    pages = rows_total = bytes_total = 0
+    page_number = 0
+    for page in client.paginate(
+        "payroll/v1/companies/pay-statements",
+        method="POST",
+        json=body,
+        paginator=JsonBodyPagePaginator(),
+    ):
+        page_number += 1
+        rows = [_stringify_top_level_money(row) for row in page]
+        if not rows:
+            # paginator probing one page past the end: no file, no counter
+            continue
+        filename = _page_filename(group_index, pay_group, page_number)
+        size = _write_page(table_dir, filename, rows)
+        pages += 1
+        rows_total += len(rows)
+        bytes_total += size
+    return {
+        "pay_group": pay_group,
+        "group_index": group_index,
+        "pages": pages,
+        "rows": rows_total,
+        "bytes": bytes_total,
+    }
+
+
 def _run_company_pay_statements(*, progress: bool = False) -> dict:
     """Direct stage-2 runner: one NDJSON file per pay-statement page.
 
+    Pay groups fan out on the thread pool, each group paginating its own pages
+    serially; filenames carry the group's 1-based position in sorted(pay_groups)
+    so pages sort by group before page number regardless of completion order.
     Returns {"pages": int, "rows": int, "bytes": int} for pages actually
-    written; the paginator's empty probe page is skipped without advancing
-    the file sequence, so filenames stay gapless.
+    written.
     """
     pay_groups = _CACHE.get("pay_groups")
     if pay_groups is None:
         raise RuntimeError("run stage paygroup_payperiods first")
     client = _client()
     start, end = _range()
+    start_s = start.strftime(UKG_DATE_FMT)
+    end_s = end.strftime(UKG_DATE_FMT)
     table_dir = _extract_root() / DATASET / "company_pay_statements"
     _clear_pay_statement_files(table_dir)
     table_dir.mkdir(parents=True, exist_ok=True)
 
+    def worker(item: tuple[int, str]) -> dict:
+        group_index, pay_group = item
+        return _run_group_pages(
+            client, start_s, end_s, table_dir, group_index, pay_group, progress
+        )
+
+    summaries = list(
+        _map_concurrent(worker, list(enumerate(sorted(pay_groups), start=1)))
+    )
+
     pages_written = rows_written = bytes_written = 0
-    sequence = 0
-    for pay_group in pay_groups:
-        body = {
-            "startDate": start.strftime(UKG_DATE_FMT),
-            "endDate": end.strftime(UKG_DATE_FMT),
-            "payGroup": pay_group,
-            "page": 1,
-            "per_Page": PER_PAGE,
-            "pagesCount": 1,
-        }
-        group_pages = group_rows = group_bytes = 0
-        page_number = 0
-        for page in client.paginate(
-            "payroll/v1/companies/pay-statements",
-            method="POST",
-            json=body,
-            paginator=JsonBodyPagePaginator(),
-        ):
-            page_number += 1
-            rows = [_stringify_top_level_money(row) for row in page]
-            if not rows:
-                # paginator probing one page past the end: no file, no gap
-                continue
-            sequence += 1
-            filename = _page_filename(sequence, pay_group, page_number)
-            size = _write_page(table_dir, filename, rows)
-            pages_written += 1
-            rows_written += len(rows)
-            bytes_written += size
-            group_pages += 1
-            group_rows += len(rows)
-            group_bytes += size
-            if progress:
-                print(
-                    f"company_pay_statements {pay_group} p{page_number}: "
-                    f"{len(rows)} rows, {size} bytes",
-                    flush=True,
-                )
+    for summary in summaries:  # submission order == sorted-group order
+        pages_written += summary["pages"]
+        rows_written += summary["rows"]
+        bytes_written += summary["bytes"]
         # unconditional: the production console runs with progress=False, and a
         # multi-hour pull must still show one line per pay group in its log tail
         print(
-            f"company_pay_statements {pay_group}: done, "
-            f"{group_pages} pages, {group_rows} rows, {group_bytes} bytes",
+            f"company_pay_statements {summary['pay_group']}: done, "
+            f"{summary['pages']} pages, {summary['rows']} rows, "
+            f"{summary['bytes']} bytes",
             flush=True,
         )
     return {"pages": pages_written, "rows": rows_written, "bytes": bytes_written}
