@@ -297,3 +297,25 @@ def test_brand_static_serves_assets_and_blocks_traversal(client):
     assert client.get("/brand-static/techne-path-logo-reverse.png").status_code == 200
     assert client.get("/brand-static/nope.png").status_code == 404
     assert client.get("/brand-static/..%2F..%2Fpyproject.toml").status_code == 404
+
+
+def test_run_confirm_dialog_without_previous_run(client):
+    create_retail(client)
+    page = client.get("/tenants/retail-department").text
+    assert 'id="run-confirm"' in page
+    assert 'id="run-form"' in page
+    assert "replaces all extracted tables" not in page  # never run: no loss warning
+    assert 'id="cancel-confirm"' not in page
+
+
+def test_run_confirm_dialog_warns_after_previous_run(client, tmp_path):
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    (tdir / "run.status").write_text(json.dumps({
+        "state": "done", "pid": 99999, "started": "2026-12-01T00:00:00+00:00",
+        "ended": "2026-12-02T03:04:05+00:00", "exit_code": 0, "reason": None,
+    }), encoding="utf-8")
+    page = client.get("/tenants/retail-department").text
+    assert "This tenant has run before" in page
+    assert "last finished 2026-12-02" in page  # date part only, not full ISO stamp
+    assert "replaces all extracted tables" in page

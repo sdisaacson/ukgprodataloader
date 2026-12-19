@@ -26,7 +26,7 @@
 
 <h2>Run</h2>
 <div class="row">
-  <form method="post" action="/tenants/{{ tenant.slug }}/run">
+  <form method="post" action="/tenants/{{ tenant.slug }}/run" id="run-form">
     <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
     <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
     <button type="submit">Run</button>
@@ -37,6 +37,35 @@
   </form>
   {% endif %}
 </div>
+
+<dialog id="run-confirm">
+  <p>Pull data from <strong data-slot="start"></strong> to <strong data-slot="end"></strong>?</p>
+  {% if status.state != "idle" %}
+  <p class="error">This tenant has run before{% if status.ended %} (last finished {{ status.ended[:10] }}){% endif %}.
+    Running again replaces all extracted tables with only this date range — data outside it is lost.</p>
+  {% endif %}
+  <menu>
+    <button id="run-confirm-go" type="button">Start run</button>
+    <form method="dialog"><button class="secondary" type="submit">Back</button></form>
+  </menu>
+</dialog>
+
+<script>
+  const runForm = document.getElementById("run-form");
+  const runDialog = document.getElementById("run-confirm");
+  if (runDialog) {
+    runForm.addEventListener("submit", (event) => {
+      if (runDialog.open) return;  // confirm click falls through to real submit
+      event.preventDefault();
+      runDialog.querySelector('[data-slot="start"]').textContent =
+        runForm.start_date.value || "(default)";
+      runDialog.querySelector('[data-slot="end"]').textContent =
+        runForm.end_date.value || "(default)";
+      runDialog.showModal();
+    });
+    document.getElementById("run-confirm-go").addEventListener("click", () => runForm.submit());
+  }
+</script>
 
 <h2>Settings</h2>
 <details>
