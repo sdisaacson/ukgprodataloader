@@ -75,7 +75,9 @@ def test_files_page_sizes_are_human_readable(seeded_client):
     assert ">8 B<" in page.text  # the 8-byte jsonl page file
 
 
-def test_files_page_collapses_large_groups(seeded_client):
+def test_files_page_large_group_renders_all_rows(seeded_client):
+    """The single-table layout shows every row of a large group (the old
+    per-group <details> collapse was dropped with it)."""
     tables = (
         pathlib.Path(seeded_client.app.state.settings_file).parent
         / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
@@ -85,13 +87,13 @@ def test_files_page_collapses_large_groups(seeded_client):
         (stage / f"company_pay_statements.{i:05d}.CABIWK.p{i:04d}.jsonl").write_text('{"a":1}\n')
     page = seeded_client.get("/tenants/retail-department/files")
     assert page.status_code == 200
-    # the 12-file group is collapsed, the single-file group is not
-    assert page.text.count("<details") == 1
-    assert "12 files · click to expand" in page.text
+    assert page.text.count('<table class="files files-table">') == 1
+    assert "12 files" in page.text
+    assert page.text.count(".p0012.jsonl</td>") == 1  # the last row renders, no collapse
     # collapsed rows are still in the markup
     assert "company_pay_statements.00012.CABIWK.p0012.jsonl" in page.text
-    assert "company_pay_statements <small>· 12 files</small>" in page.text
-    assert "paygroup_payperiods <small>· 1 file</small>" in page.text
+    assert "<strong>company_pay_statements</strong> <small>· 12 files</small>" in page.text
+    assert "<strong>paygroup_payperiods</strong> <small>· 1 file</small>" in page.text
 
 
 def test_files_page_empty_tenant_renders(client):

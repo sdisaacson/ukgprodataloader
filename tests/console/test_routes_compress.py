@@ -177,7 +177,9 @@ def test_passphrase_panel_notes_skipped_email(client, tmp_path):
     assert "No contact email" not in page or "billing@customer.example" in page
 
 
-def test_compress_checkboxes_sit_in_the_headings(client, tmp_path):
+def test_files_page_is_one_table(client, tmp_path):
+    """One table: group rows carry the checkbox + table name; fixed columns
+    keep size and view aligned across every group."""
     create_retail(client)
     _use_extracts_root(client, tmp_path)
     _seed_extract(tmp_path)
@@ -186,12 +188,12 @@ def test_compress_checkboxes_sit_in_the_headings(client, tmp_path):
     pd.mkdir(parents=True, exist_ok=True)
     (pd / "person_details.csv").write_text("id\n7\n", encoding="utf-8")
     page = client.get("/tenants/retail-department/files").text
-    # Compress All sits above the per-table headings
+    assert page.count('<table class="files files-table">') == 1  # a single table
     assert page.index('id="compress-all"') < page.index("pay_register.csv")
-    # each heading has its own checkbox directly before it
+    # group row: checkbox then table name, before that group's file rows
     i = page.index('value="pay_register"')
-    assert i < page.index("pay_register <small")
+    assert i < page.index("<strong>pay_register</strong>") < page.index("pay_register.csv</td>")
     j = page.index('value="person_details"')
-    assert j < page.index("person_details <small")
-    # the old checkbox-row card is gone
-    assert "files-controls" not in page
+    assert j < page.index("<strong>person_details</strong>")
+    # the old per-table heading layout is gone
+    assert "table-heading" not in page and "files-controls" not in page
