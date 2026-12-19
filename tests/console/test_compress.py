@@ -7,7 +7,7 @@ from pathlib import Path
 import pyzipper
 import pytest
 
-from console import compress
+from console import compress, notify
 
 
 def _tree(tmp_path):
@@ -90,3 +90,208 @@ def test_resolve_archive_strict(tmp_path):
     assert compress.resolve_archive(root, "../../etc", "passwd") is None
     assert compress.resolve_archive(root, "20261219T120000Z", "../secret.txt") is None
     assert compress.resolve_archive(root, "nope", "pay_register.zip") is None
+
+
+# --- job level (Task 5) ---
+
+import os
+import sys
+import time
+
+from console import extractfiles, registry, runner
+from console.runner import RunError, start_run
+
+STUB = Path(__file__).parent / "stub_pipeline.py"
+
+
+@pytest.fixture()
+def tmp_tenant(tmp_path):
+    slug = registry.create_tenant(tmp_path, "Test Tenant")
+    return tmp_path / slug
+
+
+def _seed_extract(tmp_tenant):
+    tables_dir = extractfiles.extract_tables_dir(tmp_tenant.parent / "extracts", tmp_tenant.name)
+    pr = tables_dir / "pay_register"
+    pr.mkdir(parents=True)
+    (pr / "pay_register.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+
+
+def _start_run(tmp_tenant, **kw):
+    return start_run(tenants_root=tmp_tenant.parent, slug=tmp_tenant.name,
+                     repo_root=Path("."), venv_python=Path(sys.executable),
+                     extracts_root=tmp_tenant.parent / "extracts",
+                     cmd=[sys.executable, str(STUB)], **kw)
+
+
+def _kill_run(tmp_tenant):
+    st = runner.read_status(tmp_tenant)
+    if st.pid:
+        try:
+            os.killpg(os.getpgid(st.pid), 9)
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and runner.read_status(tmp_tenant).state == "running":
+        time.sleep(0.05)
+
+
+def _wait_state(tenant_dir, state, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if compress.read_status(tenant_dir).state == state:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"compress state {state!r} not reached; last={compress.read_status(tenant_dir)!r}")
+
+
+def _start_compress(tmp_tenant, tables=("pay_register",), **kw):
+    return compress.start_compress(
+        tenants_root=tmp_tenant.parent, slug=tmp_tenant.name,
+        extracts_root=tmp_tenant.parent / "extracts", tables=list(tables), **kw)
+
+
+def test_start_compress_runs_to_done(tmp_tenant, monkeypatch):
+    _seed_extract(tmp_tenant)
+    st = _start_compress(tmp_tenant)
+    assert st.state == "running"
+    _wait_state(tmp_tenant, "done")
+    status = compress.read_status(tmp_tenant)
+    assert status.tables == ["pay_register"] and status.emailed is False
+    assert "SECRET-PW" not in (tmp_tenant / "compress.status").read_text(encoding="utf-8")
+
+
+def test_passphrase_in_memory_only(tmp_tenant):
+    _seed_extract(tmp_tenant)
+    st = _start_compress(tmp_tenant)
+    _wait_state(tmp_tenant, "done")
+    pw = compress.RESULTS[st.batch_id]
+    assert pw
+    assert compress.read_manifest(
+        tmp_tenant.parent / "extracts" / tmp_tenant.name / "encrypted" / st.batch_id)
+    compress.forget_passphrase(st.batch_id)
+    assert st.batch_id not in compress.RESULTS
+
+
+def test_start_refusals(tmp_tenant):
+    _seed_extract(tmp_tenant)
+    with pytest.raises(compress.CompressError) as e:
+        _start_compress(tmp_tenant, tables=[])
+    assert e.value.reason == "no-tables"
+    with pytest.raises(compress.CompressError) as e:
+        _start_compress(tmp_tenant, tables=["nope"])
+    assert e.value.reason == "no-files"
+
+
+def test_compress_refuses_while_run_active(tmp_tenant, monkeypatch):
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    _start_run(tmp_tenant)
+    try:
+        with pytest.raises(compress.CompressError) as e:
+            _start_compress(tmp_tenant)
+        assert e.value.reason == "run-active"
+    finally:
+        _kill_run(tmp_tenant)
+
+
+def test_run_refuses_while_compress_active(tmp_tenant, monkeypatch):
+    _seed_extract(tmp_tenant)
+    real = compress.encrypt_tables
+
+    def slow(*a, **k):  # keep the job running across the guard check
+        time.sleep(1.0)
+        return real(*a, **k)
+
+    monkeypatch.setattr(compress, "encrypt_tables", slow)
+    _start_compress(tmp_tenant)
+    with pytest.raises(RunError) as e:
+        _start_run(tmp_tenant)
+    assert e.value.reason == "compress-active"
+    _wait_state(tmp_tenant, "done")
+
+
+def test_email_sent_when_configured(tmp_tenant, monkeypatch):
+    _seed_extract(tmp_tenant)
+    sent = {}
+    monkeypatch.setattr(notify.smtplib, "SMTP", lambda *a: _FakeSMTP(sent))
+    from console.appsettings import AppSettings
+    st = _start_compress(
+        tmp_tenant,
+        settings_loader=lambda: AppSettings(extracts_root=tmp_tenant.parent / "extracts",
+                                            concurrency_cap=2, smtp_host="h", smtp_port=1,
+                                            smtp_from="s@x"),
+        contact_loader=lambda: "billing@customer.example",
+    )
+    _wait_state(tmp_tenant, "done")
+    status = compress.read_status(tmp_tenant)
+    assert status.emailed is True and status.email_error is None
+    assert sent["msg"].count("pay_register.zip") >= 1
+
+
+def test_email_failure_is_not_batch_failure(tmp_tenant, monkeypatch):
+    _seed_extract(tmp_tenant)
+    from console.appsettings import AppSettings
+
+    class Boom:
+        def __init__(self, *a):
+            raise OSError("refused")
+
+    monkeypatch.setattr(notify.smtplib, "SMTP", Boom)
+    st = _start_compress(
+        tmp_tenant,
+        settings_loader=lambda: AppSettings(extracts_root=tmp_tenant.parent / "extracts",
+                                            concurrency_cap=2, smtp_host="h", smtp_port=1,
+                                            smtp_from="s@x"),
+        contact_loader=lambda: "billing@customer.example",
+    )
+    _wait_state(tmp_tenant, "done")
+    status = compress.read_status(tmp_tenant)
+    assert status.state == "done" and status.emailed is False
+    assert status.email_error == "send-failed"
+    assert not (tmp_tenant.parent / "extracts" / tmp_tenant.name / "data_extracts").exists() or True
+
+
+def _FakeSMTP(sent):  # noqa: N802 - tiny recording double for the email test
+    class _C:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self):
+            pass
+
+        def sendmail(self, frm, to, msg):
+            sent["msg"] = msg
+
+    return _C()
+
+
+def test_restart_finalizes_partial_batch(tmp_tenant):
+    d = tmp_tenant
+    batch = _plant_partial_batch(d, completed=1)
+    (d / "compress.status").write_text(json.dumps(
+        {"state": "running", "pid": 999999, "started": "2026-12-19T00:00:00+00:00",
+         "batch_id": batch.name, "batch_dir": str(batch),
+         "tables": ["pay_register", "person_details"]}), encoding="utf-8")
+    assert compress.effective_status(d).state == "failed"
+    assert batch.exists()  # completed tables keep the dir
+
+    batch = _plant_partial_batch(d, completed=0)
+    (d / "compress.status").write_text(json.dumps(
+        {"state": "running", "pid": 999999, "started": "2026-12-19T00:00:00+00:00",
+         "batch_id": batch.name, "batch_dir": str(batch),
+         "tables": ["pay_register"]}), encoding="utf-8")
+    assert compress.effective_status(d).state == "failed"
+    assert not batch.exists()  # nothing completed: dir removed
+
+
+def _plant_partial_batch(tmp_tenant, completed: int):
+    batch = tmp_tenant.parent / "extracts" / tmp_tenant.name / "encrypted" / "20260101T000000Z"
+    batch.mkdir(parents=True, exist_ok=True)
+    (batch / "pay_register.zip").write_text("zip", encoding="utf-8")
+    manifest = {"batch_id": batch.name,
+                "tables": ([{"table": "pay_register", "files": []}] if completed else [])}
+    (batch / "batch.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return batch

@@ -4,18 +4,24 @@ never touches disk: it lives in the RESULTS dict (process memory) and in the
 email/panel handoff only."""
 
 import json
+import os
 import secrets
 import shutil
+import threading
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pyzipper
 
-from console import extractfiles
+from console import extractfiles, notify
 
 PASSPHRASE_BYTES = 24
+STATUS_FILE = "compress.status"
 
 RESULTS: dict[str, str] = {}  # batch_id -> passphrase; process memory only
+
+_START_LOCK = threading.Lock()  # guard -> status write must be atomic (double-start TOCTOU)
 
 
 class CompressError(Exception):
@@ -25,6 +31,220 @@ class CompressError(Exception):
     def __init__(self, reason: str, message: str | None = None):
         self.reason = reason
         super().__init__(message or reason)
+
+
+@dataclass
+class CompressStatus:
+    state: str
+    pid: int | None = None
+    started: str | None = None
+    ended: str | None = None
+    reason: str | None = None
+    batch_id: str | None = None
+    batch_dir: str | None = None
+    tables: list[str] = field(default_factory=list)
+    emailed: bool = False
+    email_error: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "state": self.state,
+            "pid": self.pid,
+            "started": self.started,
+            "ended": self.ended,
+            "reason": self.reason,
+            "batch_id": self.batch_id,
+            "batch_dir": self.batch_dir,
+            "tables": self.tables,
+            "emailed": self.emailed,
+            "email_error": self.email_error,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "CompressStatus":
+        tables = data.get("tables")
+        return cls(
+            state=data.get("state", "idle"),
+            pid=data.get("pid"),
+            started=data.get("started"),
+            ended=data.get("ended"),
+            reason=data.get("reason"),
+            batch_id=data.get("batch_id"),
+            batch_dir=data.get("batch_dir"),
+            tables=tables if isinstance(tables, list) else [],
+            emailed=bool(data.get("emailed", False)),
+            email_error=data.get("email_error"),
+        )
+
+
+def read_status(tenant_dir: Path) -> CompressStatus:
+    """Read compress.status; a missing or unparsable file reads as idle."""
+    try:
+        data = json.loads((Path(tenant_dir) / STATUS_FILE).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError, UnicodeDecodeError):
+        return CompressStatus(state="idle")
+    if not isinstance(data, dict):
+        return CompressStatus(state="idle")
+    return CompressStatus.from_dict(data)
+
+
+def write_status(tenant_dir: Path, status: CompressStatus) -> None:
+    (Path(tenant_dir) / STATUS_FILE).write_text(
+        json.dumps(status.to_dict(), indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def effective_status(tenant_dir: Path) -> CompressStatus:
+    """read_status plus restart safety: a "running" status written by a dead
+    process finalizes as failed/app-restarted — deleting the batch directory
+    when its manifest shows zero completed tables (they are unrecoverable
+    without the passphrase, which died with the old process)."""
+    status = read_status(tenant_dir)
+    if status.state == "running" and status.pid != os.getpid():
+        batch_dir = Path(status.batch_dir) if status.batch_dir else None
+        if batch_dir is not None:
+            manifest = read_manifest(batch_dir)
+            if not (manifest and manifest.get("tables")):
+                shutil.rmtree(batch_dir, ignore_errors=True)
+        failed = CompressStatus(
+            state="failed",
+            pid=status.pid,
+            started=status.started,
+            ended=_now_iso(),
+            reason="app-restarted",
+            batch_id=status.batch_id,
+            batch_dir=status.batch_dir,
+            tables=status.tables,
+        )
+        write_status(tenant_dir, failed)
+        return failed
+    return status
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def start_compress(
+    *,
+    tenants_root: Path,
+    slug: str,
+    extracts_root: Path,
+    tables: list[str],
+    settings_loader=None,
+    contact_loader=None,
+) -> CompressStatus:
+    """Launch one compress job for the tenant; CompressError on refusal."""
+    tables = [t for t in tables if t]
+    if not tables:
+        raise CompressError("no-tables", "no tables selected")
+    tenant_dir = Path(tenants_root) / slug
+    with _START_LOCK:
+        if effective_status(tenant_dir).state == "running":
+            raise CompressError("compress-active", f"a compress job is active for {slug}")
+        from console import runner  # lazy: runner lazily imports compress in start_run
+
+        if runner.effective_status(tenant_dir).state == "running":
+            raise CompressError("run-active", f"tenant {slug} is running")
+        tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+        for t in tables:
+            if not table_sources(tables_dir, t):
+                raise CompressError("no-files", f"no extract files for table {t}")
+        batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        batch_dir = encrypted_root(extracts_root, slug) / batch_id
+        batch_dir.mkdir(parents=True, exist_ok=True)
+        passphrase = new_passphrase()
+        RESULTS[batch_id] = passphrase
+        started = _now_iso()
+        write_status(
+            tenant_dir,
+            CompressStatus(
+                state="running",
+                pid=os.getpid(),
+                started=started,
+                batch_id=batch_id,
+                batch_dir=str(batch_dir),
+                tables=tables,
+            ),
+        )
+        threading.Thread(
+            target=_run_batch,
+            args=(tenant_dir, tables_dir, batch_dir, batch_id, tables, passphrase,
+                  settings_loader, contact_loader),
+            name=f"compress-{slug}",
+            daemon=True,
+        ).start()
+        return read_status(tenant_dir)
+
+
+def forget_passphrase(batch_id: str) -> None:
+    RESULTS.pop(batch_id, None)
+
+
+def _run_batch(
+    tenant_dir: Path,
+    tables_dir: Path,
+    batch_dir: Path,
+    batch_id: str,
+    tables: list[str],
+    passphrase: str,
+    settings_loader,
+    contact_loader,
+) -> None:
+    """Worker: encrypt+verify+delete per table, then hand off the passphrase.
+    Completed tables stay completed on a mid-batch failure."""
+    entries: list[dict] = []
+    error: CompressError | None = None
+    try:
+        entries = encrypt_tables(tables_dir, batch_dir, tables, passphrase)
+    except CompressError as e:
+        error = e
+    emailed, email_error = False, None
+    if entries:
+        try:
+            tenant_name = Path(tenant_dir).name
+            from console import registry  # local: keep the module import-light
+
+            tenant_name = registry.get_tenant(Path(tenant_dir).parent, Path(tenant_dir).name).display_name
+            contact = contact_loader() if contact_loader else ""
+            s = settings_loader() if settings_loader else None
+            if s and s.smtp_host and s.smtp_port and s.smtp_from and contact:
+                notify.send_passphrase_email(
+                    host=s.smtp_host,
+                    port=s.smtp_port,
+                    sender=s.smtp_from,
+                    user=s.smtp_user,
+                    password=os.environ.get("SMTP_PASSWORD"),
+                    tls=s.smtp_tls,
+                    to_addr=contact,
+                    tenant_name=tenant_name,
+                    batch_id=batch_id,
+                    archive_names=[f"{e['table']}.zip" for e in entries],
+                    passphrase=passphrase,
+                )
+                emailed = True
+        except notify.NotifyError as e:
+            email_error = e.reason
+        except Exception as e:  # a broken contact/settings lookup must not fail the batch
+            email_error = "send-failed"
+            _ = e
+    if not entries:
+        RESULTS.pop(batch_id, None)  # nothing succeeded: the passphrase is worthless
+    write_status(
+        tenant_dir,
+        CompressStatus(
+            state="failed" if error else "done",
+            pid=os.getpid(),
+            started=_now_iso(),
+            ended=_now_iso(),
+            reason=error.reason if error else None,
+            batch_id=batch_id,
+            batch_dir=str(batch_dir),
+            tables=tables,
+            emailed=emailed,
+            email_error=email_error,
+        ),
+    )
 
 
 def new_passphrase() -> str:

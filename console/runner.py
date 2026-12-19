@@ -322,6 +322,10 @@ def start_run(
 
         if _estimate_status(tenant_dir).state == "estimating":
             raise RunError("estimate-active", f"an estimate is running for {slug}")
+        from console import compress  # lazy: compress lazily imports runner in start_compress
+
+        if compress.effective_status(tenant_dir).state == "running":
+            raise RunError("compress-active", f"a compress job is active for {slug}")
         running_others = sum(
             1
             for entry in Path(tenants_root).iterdir()
