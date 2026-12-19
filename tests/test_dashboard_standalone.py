@@ -204,6 +204,33 @@ def test_map_concurrent_yields_in_submission_order():
     ]
 
 
+def test_map_concurrent_keeps_submission_bounded():
+    """A slow head must not let the pool drain the whole input into memory.
+
+    With bounded-ahead submission only ~2x workers items are ever submitted;
+    submit-all starts every item while the consumer is still on the first,
+    buffering finished results for the whole stage.
+    """
+    import time
+
+    import ukg_extract_pipeline_dashboard as m
+
+    started = []
+
+    def work(n):
+        started.append(n)
+        time.sleep(0.3 if n == 0 else 0.0)
+        return n
+
+    gen = m._map_concurrent(work, list(range(10)), max_workers=2)
+    assert next(gen) == 0
+    # chunk = 2x workers = 4 submitted; nothing past the chunk starts while
+    # the consumer sits on the slow head
+    assert len(started) <= 4
+    assert list(gen) == list(range(1, 10))
+    assert len(started) == 10
+
+
 def test_worker_exception_propagates_and_cancels():
     import ukg_extract_pipeline_dashboard as m
 
@@ -221,7 +248,8 @@ def test_worker_exception_propagates_and_cancels():
     except RuntimeError as exc:
         raised = "worker boom" in str(exc)
     assert raised
-    assert len(started) <= 3  # the two in flight plus at most one queued race
+    # bounded by the chunk (2x workers): work past the chunk is never submitted
+    assert len(started) <= 4
 
 
 def test_generator_close_cancels_queued_work():
@@ -239,7 +267,8 @@ def test_generator_close_cancels_queued_work():
     gen = m._map_concurrent(work, list(range(100)), max_workers=2)
     next(gen)
     gen.close()
-    assert len(started) <= 4  # queued items were cancelled, not run
+    # bounded by the chunk (2x workers); queued items were cancelled, not run
+    assert len(started) <= 4
 
 
 def test_per_date_requests_overlap(monkeypatch):

@@ -211,9 +211,9 @@ def build_report(client, start, end) -> dict:
 
     # stage 3: pay register walked fully (rows yield the unique employee set
     # that stages 6-9's minimum depends on), so its count is exact
-    def register_worker(pay_date: str) -> tuple[list, int, list]:
+    def register_worker(pay_date: str) -> tuple[int, int, list]:
         """Walk one pay date's register pages -> (pages, rows, employee_ids)."""
-        pages: list = []
+        pages = 0
         rows = 0
         eids: list = []
         for page in client.paginate(
@@ -221,7 +221,7 @@ def build_report(client, start, end) -> dict:
             params={"payDate": pay_date, "per_Page": DEFAULT_PER_PAGE, "page": 1},
             paginator=HeaderLinkPaginator(),
         ):
-            pages.append(page)
+            pages += 1
             rows += len(page)
             eids.extend(
                 row.get("employeeId") for row in page if row.get("employeeId")
@@ -231,7 +231,7 @@ def build_report(client, start, end) -> dict:
     employee_ids: set = set()
     reg_rows = reg_pages = 0
     for pages, rows, eids in _map_concurrent(register_worker, sorted_dates):
-        reg_pages += len(pages)
+        reg_pages += pages
         reg_rows += rows
         employee_ids.update(eids)
     print(

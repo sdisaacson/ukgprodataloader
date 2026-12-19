@@ -37,6 +37,7 @@ import csv
 import json
 import os
 import re
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -301,22 +302,40 @@ def _worker_count() -> int:
     return min(workers, 50)
 
 
+# bounded-ahead submission: keep at most ~2x workers futures outstanding so
+# finished results waiting for their submission-order turn stay bounded — a
+# slow consumer never buffers the whole input's rows in memory
+_CONCURRENCY_OUTSTANDING_MULTIPLIER = 2
+
+
 def _map_concurrent(
     fn: Callable[[Any], Any], items: Sequence[Any], max_workers: int | None = None
 ) -> Iterator[Any]:
     """Run fn(item) over a bounded thread pool, yielding in submission order.
 
-    The first worker exception cancels every not-yet-started future before it
-    re-raises; a consumer abandoning the generator cancels the rest and lets
-    the in-flight work finish inside the executor shutdown.
+    Submits ahead of the consumer by at most ~2x workers items, so memory
+    stays bounded even when the consumer is slower than the pool. The first
+    worker exception cancels every not-yet-started future (and work past the
+    chunk is never submitted at all) before it re-raises; a consumer
+    abandoning the generator cancels the rest and lets the in-flight work
+    finish inside the executor shutdown.
     """
     workers = _worker_count() if max_workers is None else max_workers
     workers = max(1, min(workers, len(items) or 1))
+    if not items:
+        return
+    outstanding = max(1, workers * _CONCURRENCY_OUTSTANDING_MULTIPLIER)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(fn, item) for item in items]
+        pending = deque(items)
+        futures: deque = deque()
         try:
-            for future in futures:
-                yield future.result()
+            while pending and len(futures) < outstanding:
+                futures.append(pool.submit(fn, pending.popleft()))
+            while futures:
+                result = futures.popleft().result()
+                if pending:
+                    futures.append(pool.submit(fn, pending.popleft()))
+                yield result
         except BaseException:
             for future in futures:
                 future.cancel()
