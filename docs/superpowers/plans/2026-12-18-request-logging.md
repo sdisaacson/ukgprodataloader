@@ -39,7 +39,7 @@
   - `_log_request_response(response, *args, **kwargs) -> None` — module-level requests response hook; prints exactly `f"{response.request.method} {response.request.path_url} -> {response.status_code} ({int(response.elapsed.total_seconds() * 1000)}ms)"` with `flush=True`.
   - `_client()` returns the RESTClient whose `session.hooks["response"]` is `[_log_request_response]` (assigned, not appended — each `_client()` call builds a fresh `Session`, so assignment is deterministic).
 
-- [ ] **Step 1: Write the failing tests** (append to `tests/test_dashboard_standalone.py`, following the file's existing `monkeypatch.setenv` pattern)
+- [x] **Step 1: Write the failing tests** (append to `tests/test_dashboard_standalone.py`, following the file's existing `monkeypatch.setenv` pattern)
 
 ```python
 def test_request_hook_prints_one_line(capsys):
@@ -81,12 +81,12 @@ def test_client_session_logs_every_request(monkeypatch):
     assert client.session.hooks["response"] == [_log_request_response]
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `uv run pytest tests/test_dashboard_standalone.py::test_request_hook_prints_one_line tests/test_dashboard_standalone.py::test_client_session_logs_every_request -v`
 Expected: FAIL — `ImportError: cannot import name '_log_request_response'`
 
-- [ ] **Step 3: Implement the hook and attach it in `ukg_extract_pipeline_dashboard.py`**
+- [x] **Step 3: Implement the hook and attach it in `ukg_extract_pipeline_dashboard.py`**
 
 Add `_log_request_response` (module level, near `_client()`, docstring noting headers/bodies are never logged) with the exact print from the Interfaces block, and change `_client()`'s tail to assign the hook before returning:
 
@@ -96,12 +96,12 @@ Add `_log_request_response` (module level, near `_client()`, docstring noting he
     return client
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest tests/test_dashboard_standalone.py -v`
 Expected: PASS (all, including the pre-existing 7)
 
-- [ ] **Step 5: Run the full suite and commit**
+- [x] **Step 5: Run the full suite and commit**
 
 Run: `uv run pytest -q` → expect all pass.
 

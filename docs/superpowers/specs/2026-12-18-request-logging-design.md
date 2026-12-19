@@ -1,7 +1,7 @@
 # Pipeline: one log line per UKG API request in extraction runs
 
 **Date:** 2026-12-18
-**Status:** proposed
+**Status:** approved 2026-12-18
 
 ## Intent
 
