@@ -334,3 +334,16 @@ def test_running_page_shows_cancel_confirm_and_js_refresh(client, monkeypatch):
     assert "last finished" not in page  # …but nothing has finished, so no finished-clause
     assert 'id="refresh-while-running"' in page  # JS refresh, pauses for open dialogs
     assert 'http-equiv="refresh"' not in page
+
+
+def test_confirm_dialogs_focus_the_safe_action(client, monkeypatch):
+    """Reflexive Enter must mean Back/Keep running, not the destructive confirm."""
+    create_retail(client)
+    page = client.get("/tenants/retail-department").text
+    assert '<button class="secondary" type="submit" autofocus>Back</button>' in page
+
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    r = client.post("/tenants/retail-department/run", data={}, follow_redirects=False)
+    assert r.status_code == 302
+    page = client.get("/tenants/retail-department").text
+    assert '<button class="secondary" type="submit" autofocus>Keep running</button>' in page
