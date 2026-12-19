@@ -9,6 +9,7 @@
 {% block content %}
 <h1>{{ tenant.display_name }} <small>· extract files</small></h1>
 <p><a href="/tenants/{{ tenant.slug }}">← back to tenant</a> · <a href="/metrics?tenant={{ tenant.slug }}">Metrics</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if passphrase %}
 <div class="card">
@@ -19,7 +20,11 @@
     starts or the server restarts, so copy it now.</small></p>
   {% if compress.emailed %}<p><small>Emailed to {{ contact_email }}.</small></p>{% endif %}
   {% if compress.email_error %}<p class="error"><small>Email failed: {{ compress.email_error }} —
-    the passphrase above is still valid.</small></p>{% endif %}
+    the passphrase above is still valid.</small></p>
+  {% elif not smtp_ready %}<p class="error"><small>SMTP is not configured — the passphrase was not
+    emailed. Set SMTP on the settings page before sharing batches by email.</small></p>
+  {% elif not contact_email %}<p class="error"><small>No contact email on this tenant — the
+    passphrase was not emailed. Set one in the tenant settings.</small></p>{% endif %}
 </div>
 {% endif %}
 

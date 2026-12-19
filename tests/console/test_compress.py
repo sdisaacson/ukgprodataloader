@@ -295,3 +295,95 @@ def _plant_partial_batch(tmp_tenant, completed: int):
                 "tables": ([{"table": "pay_register", "files": []}] if completed else [])}
     (batch / "batch.json").write_text(json.dumps(manifest), encoding="utf-8")
     return batch
+
+
+def test_partial_failure_keeps_passphrase_and_mails(tmp_tenant, monkeypatch):
+    """Ruling 1: tables completed before a mid-batch failure keep their passphrase."""
+    _seed_extract(tmp_tenant)
+    tables_dir = extractfiles.extract_tables_dir(
+        tmp_tenant.parent / "extracts", tmp_tenant.name)
+    pd = tables_dir / "person_details"
+    pd.mkdir(parents=True)
+    (pd / "person_details.csv").write_text("id\n7\n", encoding="utf-8")
+    sent = {}
+    monkeypatch.setattr(notify.smtplib, "SMTP", lambda *a: _FakeSMTP(sent))
+    from console.appsettings import AppSettings
+    real_verify = compress._verify_archive
+
+    def boom(zf, sources, table):
+        if table == "person_details":
+            raise compress.CompressError("verify-failed", f"{table}: size drift")
+        real_verify(zf, sources, table)
+
+    monkeypatch.setattr(compress, "_verify_archive", boom)
+    st = _start_compress(
+        tmp_tenant, tables=("pay_register", "person_details"),
+        settings_loader=lambda: AppSettings(extracts_root=tmp_tenant.parent / "extracts",
+                                            concurrency_cap=2, smtp_host="h", smtp_port=1,
+                                            smtp_from="s@x"),
+        contact_loader=lambda: "billing@customer.example",
+    )
+    _wait_state(tmp_tenant, "failed")
+    status = compress.read_status(tmp_tenant)
+    assert status.reason == "verify-failed"
+    assert status.emailed is True                       # completed table's passphrase was mailed
+    assert "pay_register.zip" in sent["msg"]            # email covers the succeeded table
+    assert compress.RESULTS[st.batch_id]                # panel passphrase survives
+    manifest = compress.read_manifest(                  # incremental manifest lists the finisher
+        tmp_tenant.parent / "extracts" / tmp_tenant.name / "encrypted" / st.batch_id)
+    assert manifest and [t["table"] for t in manifest["tables"]] == ["pay_register"]
+
+
+def test_duplicate_tables_deduped(tmp_tenant):
+    _seed_extract(tmp_tenant)
+    st = _start_compress(tmp_tenant, tables=("pay_register", "pay_register"))
+    _wait_state(tmp_tenant, "done")
+    assert compress.read_status(tmp_tenant).tables == ["pay_register"]
+
+
+def test_worker_exception_finalizes_failed(tmp_tenant, monkeypatch):
+    """A non-CompressError in the worker must finalize failed, not brick the tenant."""
+    _seed_extract(tmp_tenant)
+
+    def explode(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(compress, "encrypt_tables", explode)
+    _start_compress(tmp_tenant)
+    _wait_state(tmp_tenant, "failed")
+    status = compress.read_status(tmp_tenant)
+    assert status.reason == "error"
+
+
+def test_start_compress_shares_the_run_lock(tmp_tenant):
+    """The run/compress guard pair must serialize on one lock (TOCTOU fix)."""
+    import threading
+
+    _seed_extract(tmp_tenant)
+    release = threading.Event()
+
+    def hold():
+        with runner.START_LOCK:
+            release.wait(5)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    time.sleep(0.2)  # let the holder take the lock
+    result = {}
+
+    def try_start():
+        try:
+            _start_compress(tmp_tenant)
+            result["started"] = True
+        except BaseException as e:  # noqa: BLE001 - recorded, re-raised nowhere
+            result["error"] = e
+
+    t = threading.Thread(target=try_start, daemon=True)
+    t.start()
+    time.sleep(0.5)
+    assert t.is_alive(), "start_compress did not block on runner.START_LOCK"
+    release.set()
+    t.join(10)
+    holder.join(1)
+    assert result.get("started") and "error" not in result
+    _wait_state(tmp_tenant, "done")

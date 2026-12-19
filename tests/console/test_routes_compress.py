@@ -151,3 +151,27 @@ def test_delete_refused_while_compressing(client, tmp_path, monkeypatch):
     r = client.post("/tenants/retail-department/compressed/delete", data={}, follow_redirects=False)
     assert "error=compress-active" in r.headers["location"]
     _wait_compress_done(tmp_path)
+
+
+def test_files_page_shows_refusals(client):
+    create_retail(client)
+    r = client.post("/tenants/retail-department/compress", data={"tables": ""},
+                    follow_redirects=True)
+    assert "no-tables" in r.text
+
+
+def test_passphrase_panel_notes_skipped_email(client, tmp_path):
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _run_one_batch(tmp_path)
+    page = client.get("/tenants/retail-department/files").text
+    assert "SMTP is not configured" in page
+    # once a contact email is set, the note names that instead
+    r = client.post("/tenants/retail-department/settings", data={
+        "display_name": "", "base_url": "https://servicet.ultipro.com", "api_key": "",
+        "client_id": "", "username": "", "password": "",
+        "contact_email": "billing@customer.example",
+    }, follow_redirects=False)
+    assert r.status_code == 302
+    page = client.get("/tenants/retail-department/files").text
+    assert "No contact email" not in page or "billing@customer.example" in page

@@ -223,7 +223,7 @@ def tenant_cancel(request: Request, slug: str):
 
 
 @router.get("/tenants/{slug}/files")
-def tenant_files(request: Request, slug: str):
+def tenant_files(request: Request, slug: str, error: str = Query(default="")):
     tenant = _tenant_or_404(request, slug)
     settings = appsettings.load_settings(_settings_file(request))
     extracts_root = settings.extracts_root
@@ -256,6 +256,7 @@ def tenant_files(request: Request, slug: str):
             "passphrase": passphrase,
             "smtp_ready": bool(settings.smtp_host and settings.smtp_port and settings.smtp_from),
             "contact_email": tenant.contact_email,
+            "error": error,
         },
     )
 

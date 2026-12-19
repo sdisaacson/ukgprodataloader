@@ -6,24 +6,19 @@
 <form method="post" action="/settings">
   <label>Extracts root <input name="extracts_root" value="{{ extracts_root }}"></label>
   <label>Concurrency cap <input name="concurrency_cap" type="number" min="1" value="{{ concurrency_cap }}"></label>
+  <label>SMTP host <input name="smtp_host" value="{{ smtp_host }}"></label>
+  <label>SMTP port <input name="smtp_port" type="number" value="{{ smtp_port }}"></label>
+  <label>Sender address <input name="smtp_from" value="{{ smtp_from }}"></label>
+  <label>Username (blank = no auth) <input name="smtp_user" value="{{ smtp_user }}"></label>
+  <label>TLS mode
+    <select name="smtp_tls">
+      <option value="starttls" {% if smtp_tls == "starttls" %}selected{% endif %}>STARTTLS (port 587)</option>
+      <option value="ssl" {% if smtp_tls == "ssl" %}selected{% endif %}>SSL (port 465)</option>
+      <option value="none" {% if smtp_tls == "none" %}selected{% endif %}>None</option>
+    </select>
+  </label>
+  <p><small>Password comes from the SMTP_PASSWORD environment variable. SMTP is used to
+    deliver archive passphrases to each tenant's contact email.</small></p>
   <button type="submit">Save settings</button>
 </form>
-<details>
-  <summary>Email (SMTP) for passphrase delivery</summary>
-  <form method="post" action="/settings">
-    <label>SMTP host <input name="smtp_host" value="{{ smtp_host }}"></label>
-    <label>SMTP port <input name="smtp_port" type="number" value="{{ smtp_port }}"></label>
-    <label>Sender address <input name="smtp_from" value="{{ smtp_from }}"></label>
-    <label>Username (blank = no auth) <input name="smtp_user" value="{{ smtp_user }}"></label>
-    <label>TLS mode
-      <select name="smtp_tls">
-        <option value="starttls" {% if smtp_tls == "starttls" %}selected{% endif %}>STARTTLS (port 587)</option>
-        <option value="ssl" {% if smtp_tls == "ssl" %}selected{% endif %}>SSL (port 465)</option>
-        <option value="none" {% if smtp_tls == "none" %}selected{% endif %}>None</option>
-      </select>
-    </label>
-    <p><small>Password comes from the SMTP_PASSWORD environment variable.</small></p>
-    <button type="submit">Save settings</button>
-  </form>
-</details>
 {% endblock %}

@@ -395,3 +395,13 @@ def test_tenant_settings_save_contact_email(client, tmp_path):
         "client_id": "", "username": "", "password": "", "contact_email": "not-an-email",
     }, follow_redirects=False)
     assert "error=" in r.headers["location"]
+
+
+def test_settings_page_single_form_covers_all_fields(client):
+    """One form posts everything: the SMTP-only sub-form could never save, and
+    the main form alone silently wiped SMTP fields (review Critical 2)."""
+    page = client.get("/settings").text
+    assert page.count('action="/settings"') == 1  # one settings form, not a broken sub-form
+    for name in ("extracts_root", "concurrency_cap", "smtp_host", "smtp_port",
+                 "smtp_from", "smtp_user", "smtp_tls"):
+        assert f'name="{name}"' in page

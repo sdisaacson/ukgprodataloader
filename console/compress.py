@@ -21,15 +21,14 @@ STATUS_FILE = "compress.status"
 
 RESULTS: dict[str, str] = {}  # batch_id -> passphrase; process memory only
 
-_START_LOCK = threading.Lock()  # guard -> status write must be atomic (double-start TOCTOU)
-
 
 class CompressError(Exception):
     """Refusal/failure; reason in {"no-tables", "no-files", "compress-active",
-    "run-active", "verify-failed", "not-running"}."""
+    "run-active", "verify-failed", "not-running", "error"}."""
 
-    def __init__(self, reason: str, message: str | None = None):
+    def __init__(self, reason: str, message: str | None = None, entries: list | None = None):
         self.reason = reason
+        self.entries = entries  # tables completed before the failure (mid-batch)
         super().__init__(message or reason)
 
 
@@ -135,15 +134,15 @@ def start_compress(
     contact_loader=None,
 ) -> CompressStatus:
     """Launch one compress job for the tenant; CompressError on refusal."""
-    tables = [t for t in tables if t]
+    tables = [t for t in dict.fromkeys(tables) if t]  # dedupe, keep order
     if not tables:
         raise CompressError("no-tables", "no tables selected")
     tenant_dir = Path(tenants_root) / slug
-    with _START_LOCK:
+    from console import runner  # lazy both ways; START_LOCK serializes both guards
+
+    with runner.START_LOCK:
         if effective_status(tenant_dir).state == "running":
             raise CompressError("compress-active", f"a compress job is active for {slug}")
-        from console import runner  # lazy: runner lazily imports compress in start_run
-
         if runner.effective_status(tenant_dir).state == "running":
             raise CompressError("run-active", f"tenant {slug} is running")
         tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
@@ -192,13 +191,20 @@ def _run_batch(
     contact_loader,
 ) -> None:
     """Worker: encrypt+verify+delete per table, then hand off the passphrase.
-    Completed tables stay completed on a mid-batch failure."""
+    Completed tables stay completed on a mid-batch failure: their entries
+    survive via CompressError.entries, so the passphrase is still handed off
+    (ruling 1). Any unexpected exception finalizes failed instead of leaving
+    the tenant stuck in a live-pid "running" status."""
     entries: list[dict] = []
     error: CompressError | None = None
     try:
         entries = encrypt_tables(tables_dir, batch_dir, tables, passphrase)
     except CompressError as e:
         error = e
+        entries = list(e.entries or [])
+    except Exception as e:  # the job must always finalize
+        error = CompressError("error", f"{type(e).__name__}: {e}")
+        entries = []
     emailed, email_error = False, None
     if entries:
         try:
@@ -298,20 +304,32 @@ def _encrypt_one(tables_dir: Path, batch_dir: Path, table: str, passphrase: str)
 
 
 def encrypt_tables(tables_dir: Path, batch_dir: Path, tables: list[str], passphrase: str) -> list[dict]:
-    """Encrypt each table, verify, delete its originals; manifest last so a
-    failure never leaves one behind. Completed tables stay completed."""
-    entries = []
-    for table in tables:
-        entries.append(_encrypt_one(Path(tables_dir), Path(batch_dir), table, passphrase))
+    """Encrypt each table, verify, delete its originals. The manifest is
+    rewritten after every table so a mid-batch death still names what
+    completed; a failure raises CompressError with .entries holding the
+    completed tables (their originals are gone and the passphrase matters)."""
+    entries: list[dict] = []
+    batch_dir = Path(batch_dir)
+    try:
+        for table in tables:
+            entries.append(_encrypt_one(Path(tables_dir), batch_dir, table, passphrase))
+            _write_manifest(batch_dir, entries)
+    except CompressError as e:
+        e.entries = entries
+        raise
+    return entries
+
+
+def _write_manifest(batch_dir: Path, entries: list[dict]) -> None:
+    existing = read_manifest(batch_dir)
     manifest = {
-        "batch_id": Path(batch_dir).name,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "batch_id": batch_dir.name,
+        "created_at": (existing or {}).get("created_at", "") or _now_iso(),
         "tables": entries,
     }
-    (Path(batch_dir) / "batch.json").write_text(
+    (batch_dir / "batch.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
-    return entries
 
 
 def read_manifest(batch_dir: Path) -> dict | None:
