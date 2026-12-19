@@ -18,7 +18,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import sync_playwright
 
-from console import runner
+from console import auth, runner
 from console.app import create_app
 
 STUB = Path(__file__).parent / "stub_pipeline.py"
@@ -58,6 +58,10 @@ def server_url(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "DEFAULT_CMD", ["python", str(STUB)])
     tenants_root = tmp_path / "tenants"
     app = create_app(tenants_root=tenants_root, settings_file=tmp_path / "settings.json")
+    # the browser exercises the same in-process app: a dependency override
+    # signs it in without a Clerk round-trip (the gate under test is the
+    # dialog/refresh JS, not auth)
+    app.dependency_overrides[auth.require_auth] = lambda: None
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -86,12 +90,6 @@ def browser():
         launched.close()
 
 
-def login(page, base: str) -> None:
-    page.goto(f"{base}/login")
-    page.fill("input[name=password]", "pw")
-    page.click("button")
-
-
 def create_tenant(page, base: str) -> None:
     """Create the tenant the flow runs against (same fields as the route tests)."""
     response = page.request.post(
@@ -116,7 +114,6 @@ def test_no_reload_while_cancel_dialog_open(server_url, browser):
     base, tenants_root = server_url
     page = browser.new_page()
     try:
-        login(page, base)
         create_tenant(page, base)
         page.goto(f"{base}/tenants/retail-department")
 

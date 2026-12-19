@@ -8,6 +8,7 @@ gone.
 import pytest
 from fastapi.testclient import TestClient
 
+from console import auth
 from console.app import create_app
 
 NEW_TENANT_FORM = {
@@ -27,7 +28,7 @@ def client(tmp_path, monkeypatch):
     tenants_root = tmp_path / "tenants"
     app = create_app(tenants_root=tenants_root, settings_file=tmp_path / "settings.json")
     c = TestClient(app)
-    assert c.post("/login", data={"password": "pw"}, follow_redirects=False).status_code == 302
+    c.app.dependency_overrides[auth.require_auth] = lambda: None  # signed in as a test user
     yield c
 
 

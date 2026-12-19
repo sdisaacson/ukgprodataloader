@@ -75,6 +75,11 @@
     dialog menu { display: flex; gap: 0.75rem; justify-content: flex-end; margin: 1rem 0 0; padding: 0; }
   </style>
   {% block head %}{% endblock %}
+  {% if clerk_pk and clerk_fqdn %}
+  <!-- Keeps the Clerk __session cookie fresh (short-lived JWT rotated by ClerkJS). -->
+  <script src="https://{{ clerk_fqdn }}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+          data-clerk-publishable-key="{{ clerk_pk }}" crossorigin="anonymous"></script>
+  {% endif %}
 </head>
 <body>
   <nav>

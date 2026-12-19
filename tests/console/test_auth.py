@@ -1,52 +1,112 @@
 # tests/console/test_auth.py
+"""The Clerk auth gate: config resolution, verification behavior, exemptions."""
+
+import types
+from pathlib import Path
+
 import pytest
-from fastapi.testclient import TestClient
+from starlette.requests import Request as StarletteRequest
+
 from console import auth
-from console.app import create_app
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CONSOLE_PASSWORD", "pw")
-    return TestClient(create_app(tenants_root=tmp_path / "t",
-                                 settings_file=tmp_path / "s.json"))
 
-def test_anonymous_redirects(client):
-    r = client.get("/", follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"] == "/login"
+def _request(path: str = "/") -> StarletteRequest:
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": path,
+        "headers": [(b"host", b"testserver")],
+        "query_string": b"",
+    }
+    return StarletteRequest(scope)
 
-def test_login_success(client):
-    r = client.post("/login", data={"password": "pw"}, follow_redirects=False)
-    assert r.status_code == 302
-    assert client.get("/").status_code == 200
 
-def test_wrong_password(client):
-    r = client.post("/login", data={"password": "nope"})
-    assert r.status_code == 200 and "Invalid password" in r.text
-    assert client.get("/", follow_redirects=False).status_code == 302
+def _signed_in(sub="user_123"):
+    return types.SimpleNamespace(
+        is_signed_in=True, payload={"sub": sub}, reason=None
+    )
 
-def test_non_ascii_password_rejected(client):
-    r = client.post("/login", data={"password": "pässwörd"})
-    assert r.status_code == 200 and "Invalid password" in r.text
 
-def test_missing_password_setup_fails(tmp_path, monkeypatch):
-    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
-    # point away from the repo's console/.password so this holds on any machine
-    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "absent" / ".password")
+def _signed_out(reason="signed-out"):
+    return types.SimpleNamespace(is_signed_in=False, payload=None, reason=types.SimpleNamespace(name=reason))
+
+
+@pytest.fixture()
+def clerk_env(monkeypatch):
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_dummy")
+    monkeypatch.setenv("CLERK_JWT_KEY", "-----BEGIN PUBLIC KEY-----\nX\n-----END PUBLIC KEY-----")
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "http://localhost:8000,http://127.0.0.1:8000")
+
+
+def test_config_reads_clerk_env(clerk_env):
+    cfg = auth.clerk_config()
+    assert cfg["secret_key"] == "sk_test_dummy"
+    assert "BEGIN PUBLIC KEY" in cfg["jwt_key"]
+    assert cfg["authorized_parties"] == ["http://localhost:8000", "http://127.0.0.1:8000"]
+
+
+def test_config_missing_secret_raises(monkeypatch):
+    monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError):
-        create_app(tenants_root=tmp_path / "t", settings_file=tmp_path / "s.json")
+        auth.clerk_config()
 
-@pytest.mark.parametrize("content", ["", "   \n\t"])  # empty and whitespace-only
-def test_empty_password_file_raises(tmp_path, monkeypatch, content):
-    """An empty console/.password must fail closed, not accept any password."""
-    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
-    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / ".password")
-    (tmp_path / ".password").write_text(content, encoding="utf-8")
-    with pytest.raises(RuntimeError):
-        auth.get_password()
 
-def test_empty_password_file_setup_fails(tmp_path, monkeypatch):
-    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
-    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / ".password")
-    (tmp_path / ".password").write_text("", encoding="utf-8")
-    with pytest.raises(RuntimeError):
-        create_app(tenants_root=tmp_path / "t", settings_file=tmp_path / "s.json")
+def test_authorized_parties_default_when_unset(monkeypatch, clerk_env):
+    monkeypatch.delenv("CLERK_AUTHORIZED_PARTIES", raising=False)
+    cfg = auth.clerk_config()
+    assert "http://localhost:8000" in cfg["authorized_parties"]
+
+
+def test_require_auth_signed_in_passes_and_stashes_user(monkeypatch, clerk_env):
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _signed_in())
+    request = _request("/tenants")
+    auth.require_auth(request)
+    assert request.state.user_id == "user_123"
+
+
+def test_require_auth_signed_out_raises(monkeypatch, clerk_env):
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _signed_out())
+    with pytest.raises(auth.NotAuthenticated):
+        auth.require_auth(_request("/tenants"))
+
+
+def test_require_auth_exempt_paths_skip_verification(monkeypatch):
+    called = False
+
+    def probe(request):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(auth, "_authenticate", probe)
+    auth.require_auth(_request("/healthz"))
+    auth.require_auth(_request("/login"))
+    assert called is False
+
+
+def test_authenticate_passes_request_with_config(monkeypatch, clerk_env):
+    """The SDK wrapper forwards the request plus secret/jwt/authorized parties."""
+    captured = {}
+
+    def fake_authenticate(request, options):
+        captured["request"] = request
+        captured["options"] = options
+        return _signed_out()
+
+    monkeypatch.setattr(auth, "authenticate_request", fake_authenticate)
+    auth._authenticate(_request("/tenants"))
+    assert captured["options"].secret_key == "sk_test_dummy"
+    assert captured["options"].jwt_key.startswith("-----BEGIN PUBLIC KEY")
+    assert captured["options"].authorized_parties == [
+        "http://localhost:8000", "http://127.0.0.1:8000"]
+    assert captured["options"].accepts_token == ["session_token"]
+
+
+def test_publishable_key_derives_frontend_url(monkeypatch):
+    # pk_test_<base64url("https://example-foo.clerk.accounts.dev$<signature>")>
+    import base64
+    fqdn = "https://example-foo.clerk.accounts.dev"
+    pk = "pk_test_" + base64.urlsafe_b64encode(
+        (fqdn + "$c2lnbmF0dXJl").encode()).decode().rstrip("=")
+    monkeypatch.setenv("CLERK_PUBLISHABLE_KEY", pk)
+    assert auth.clerk_frontend_api() == fqdn
+    assert auth.clerk_fqdn() == "example-foo.clerk.accounts.dev"

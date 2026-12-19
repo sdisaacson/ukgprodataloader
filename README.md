@@ -1,6 +1,6 @@
 # UKG Extracts Console
 
-A single-password web console that manages per-tenant UKG credentials, runs
+A web console (Clerk-authenticated) that manages per-tenant UKG credentials, runs
 background extract runs against the UKG Pro REST API, and lets you browse the
 extracted files in the browser. The pipeline it runs is
 `ukg_extract_pipeline_dashboard.py` (dlt + the filesystem destination): each
@@ -9,9 +9,15 @@ under the tenant's extracts folder.
 
 ## Quick start
 
-The console needs exactly one password: set the `CONSOLE_PASSWORD` env var, or
-put the password in `console/.password`. Without one of the two the server
-refuses to start; an empty password file also fails closed. Then:
+The console authenticates through Clerk. Set these env vars before starting
+(dev keys from your Clerk application's API keys page):
+
+    CLERK_SECRET_KEY=sk_test_...        # backend session verification
+    CLERK_JWT_KEY=-----BEGIN PUBLIC KEY...  # networkless JWT verification (PEM)
+    CLERK_PUBLISHABLE_KEY=pk_test_...   # ClerkJS sign-in + session refresh
+    CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://127.0.0.1:8000
+
+Without `CLERK_SECRET_KEY` the auth gate refuses requests. Then:
 
 ```
 uv run python -m console        # serves 127.0.0.1:8000 (CONSOLE_HOST/CONSOLE_PORT override)

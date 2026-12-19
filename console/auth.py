@@ -1,44 +1,73 @@
-"""Single-password authentication gate for the UKG extracts console."""
+"""Clerk authentication gate for the UKG extracts console.
 
-import hashlib
+Replaces the single-password model: every console route requires a valid
+Clerk session (the __session cookie that ClerkJS sets on the app's domain,
+or a Bearer token). Verification runs locally against CLERK_JWT_KEY
+(networkless); unauthenticated requests raise NotAuthenticated, which the
+app turns into a redirect to /login — ClerkJS there renders the sign-in.
+"""
+
+import base64
 import os
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from console import config
+from clerk_backend_api import Clerk
+from clerk_backend_api.security import authenticate_request
+from clerk_backend_api.security.types import AuthenticateRequestOptions
 
-PASSWORD_ENV_VAR = "CONSOLE_PASSWORD"
-PASSWORD_FILE = config.CONSOLE_DIR / ".password"
-SESSION_KEY = "authenticated"
+SESSION_KEY = "authenticated"  # kept for the metrics ASGI gate's scope checks
 EXEMPT_PATHS = frozenset({"/healthz", "/login"})
+DEFAULT_AUTHORIZED_PARTIES = ("http://localhost:8000", "http://127.0.0.1:8000")
 
-
-def get_password() -> str:
-    """Resolve the console password from $CONSOLE_PASSWORD or console/.password."""
-    password = os.environ.get(PASSWORD_ENV_VAR)
-    if password:
-        return password
-    if PASSWORD_FILE.is_file():
-        # An empty (or whitespace-only) file must fail closed: otherwise any
-        # password would match (compare_digest(b"", b"")) and the session
-        # secret would collapse to the constant sha256("").
-        password = PASSWORD_FILE.read_text(encoding="utf-8").strip()
-        if not password:
-            raise RuntimeError(
-                "console/.password is empty; set CONSOLE_PASSWORD or write a password to it"
-            )
-        return password
-    raise RuntimeError("set CONSOLE_PASSWORD or create console/.password")
-
-
-def session_secret(password: str) -> str:
-    """Derive the session-cookie signing key from the console password."""
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+_sdk: Clerk | None = None
 
 
 class NotAuthenticated(Exception):
     """An unauthenticated request reached a protected route."""
+
+
+def clerk_config() -> dict:
+    """Resolve Clerk credentials from the environment; RuntimeError when unset."""
+    secret_key = os.environ.get("CLERK_SECRET_KEY", "").strip()
+    if not secret_key:
+        raise RuntimeError(
+            "set CLERK_SECRET_KEY (and CLERK_JWT_KEY / CLERK_PUBLISHABLE_KEY) "
+            "to enable Clerk authentication"
+        )
+    parties = [
+        p.strip()
+        for p in os.environ.get("CLERK_AUTHORIZED_PARTIES", "").split(",")
+        if p.strip()
+    ] or list(DEFAULT_AUTHORIZED_PARTIES)
+    return {
+        "secret_key": secret_key,
+        "jwt_key": os.environ.get("CLERK_JWT_KEY") or None,
+        "authorized_parties": parties,
+    }
+
+
+def clerk_sdk() -> Clerk:
+    global _sdk
+    if _sdk is None:
+        _sdk = Clerk(bearer_auth=clerk_config()["secret_key"])
+    return _sdk
+
+
+def _authenticate(request: Request):
+    """Verify the session token on the request; local RS256 when CLERK_JWT_KEY
+    is set, JWKS-with-caching otherwise."""
+    cfg = clerk_config()
+    return authenticate_request(
+        request,
+        AuthenticateRequestOptions(
+            secret_key=cfg["secret_key"],
+            jwt_key=cfg["jwt_key"],
+            authorized_parties=cfg["authorized_parties"],
+            accepts_token=["session_token"],
+        ),
+    )
 
 
 def require_auth(request: Request) -> None:
@@ -51,11 +80,39 @@ def require_auth(request: Request) -> None:
     """
     if request.url.path in EXEMPT_PATHS:
         return
-    if not request.session.get(SESSION_KEY):
+    state = _authenticate(request)
+    if not state.is_signed_in:
         raise NotAuthenticated()
+    request.state.user_id = (state.payload or {}).get("sub")
 
 
 async def redirect_to_login(
     request: Request, exc: NotAuthenticated
 ) -> RedirectResponse:
     return RedirectResponse("/login", status_code=302)
+
+
+def _publishable_key() -> str:
+    return os.environ.get("CLERK_PUBLISHABLE_KEY", "")
+
+
+def clerk_frontend_api() -> str | None:
+    """The Frontend API URL encoded in the publishable key, e.g.
+    https://example-foo.clerk.accounts.dev — None when unset/undecodable."""
+    pk = _publishable_key()
+    if not pk or "_" not in pk:
+        return None
+    parts = pk.split("_", 2)  # pk_test_<payload> / pk_live_<payload>
+    encoded = parts[2] if len(parts) > 2 else ""
+    padded = encoded + "=" * (-len(encoded) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode(padded.encode()).decode()
+    except Exception:
+        return None
+    # the payload is the Frontend API URL followed by a $-terminated signature
+    return decoded.split("$", 1)[0] or None
+
+
+def clerk_fqdn() -> str | None:
+    url = clerk_frontend_api()
+    return url.removeprefix("https://").removeprefix("http://") if url else None

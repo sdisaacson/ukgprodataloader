@@ -225,3 +225,8 @@ graphify-out/
 docs/
 # console auth (never commit)
 console/.password
+console/clerk.env
+console/extracts/
+console/settings.json
+pipeline_metrics.sqlite.*
+/*.parquet

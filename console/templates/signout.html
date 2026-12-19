@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Signing out · UKG Extracts Console{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+<h1>Signing out…</h1>
+{% if not clerk_pk or not clerk_fqdn %}
+<p class="error">Clerk is not configured; close this window to finish signing out.</p>
+{% else %}
+<p>One moment.</p>
+<script src="https://{{ clerk_fqdn }}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+        data-clerk-publishable-key="{{ clerk_pk }}" crossorigin="anonymous"></script>
+<script>
+  let waited = 0;
+  const doSignOut = async () => {
+    if (!window.Clerk) {
+      if ((waited += 100) < 10000) { setTimeout(doSignOut, 100); return; }
+      location.replace("/login");
+      return;
+    }
+    await window.Clerk.load();
+    await window.Clerk.signOut();
+    location.replace("/login");
+  };
+  window.addEventListener("load", doSignOut);
+</script>
+{% endif %}
+{% endblock %}

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from console import runner, secretsio
+from console import runner, auth, secretsio
 from console.app import create_app
 from metrics_logger import save_metrics_to_sqlite
 
@@ -75,7 +75,7 @@ def client(tmp_path, monkeypatch):
         tenants_root=tenants_root, settings_file=tmp_path / "settings.json"
     )
     c = TestClient(app)
-    assert c.post("/login", data={"password": "pw"}, follow_redirects=False).status_code == 302
+    c.app.dependency_overrides[auth.require_auth] = lambda: None  # signed in as a test user
     yield c
     kill_all_runs(tenants_root)  # keep the suite leak-free
 
@@ -280,7 +280,7 @@ def test_metrics_mount_requires_auth(client):
     /metrics -> /metrics/ at the mount itself, then the gate 302s.)"""
     r = client.get("/metrics")
     assert r.status_code == 200
-    assert "password" in r.text.lower()
+    assert "log in" in r.text.lower()  # the gate's redirect lands on the Clerk sign-in page
 
 
 def test_pages_use_techne_path_brand(client):

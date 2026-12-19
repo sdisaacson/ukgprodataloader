@@ -1,0 +1,9 @@
+{
+  "extracts_root": "/var/home/sisaacson/Projects/ukgprodataloader/console/extracts",
+  "concurrency_cap": 2,
+  "smtp_host": "smtp.example.com",
+  "smtp_port": 587,
+  "smtp_from": "extracts@example.com",
+  "smtp_user": "extracts@example.com",
+  "smtp_tls": "starttls"
+}

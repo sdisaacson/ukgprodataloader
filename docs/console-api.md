@@ -14,43 +14,19 @@ Last verified against `main` 2026-12-18.
 
 ## Auth model
 
-- **Single password.** Resolved from `$CONSOLE_PASSWORD`, else `console/.password` (empty or
-  missing file fails closed at startup — the server refuses to boot).
-- **Session cookie.** Starlette `SessionMiddleware`, signed with `sha256(password)` — changing
-  the password invalidates all sessions.
-- **Everything is gated** except `GET /healthz` and `/login`. An unauthenticated request to any
-  protected path returns `302 → /login`.
-- `POST /login` compares timing-safely; a wrong password re-renders the form (HTTP 200 with an
-  error flag), the right one sets the session and redirects to `/`.
-- Logging out (or outliving the server) **never touches running pipelines** — runs are detached
-  subprocesses in their own process group. See "Run lifecycle".
-
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| GET | `/healthz` | none | liveness probe → `200 {"ok": true}` |
-| GET | `/login` | none | login form |
-| POST | `/login` | none | authenticate (`password` form field) |
-| POST | `/logout` | any | clear session → `302 /login` |
-| GET | `/` | yes | tenant list with per-tenant run state |
-| GET | `/tenants/new` | yes | new-tenant form |
-| POST | `/tenants/new` | yes | create tenant + write its secrets |
-| GET | `/tenants/{slug}` | yes | tenant page: status, milestones, run + settings forms |
-| GET | `/metrics` | session | live marimo metrics dashboard; `?tenant=<slug>` selects the tenant's metrics DB |
-| GET | `/tenants/{slug}/files` | yes | completed extract files (stage CSVs + pay-statement pages) grouped by table |
-| GET | `/tenants/{slug}/files/view` | yes | Perspective WASM grid page for one file (`?file=<table>/<name>`) |
-| GET | `/tenants/{slug}/files/data` | yes | that file as Arrow IPC bytes (`?file=`, required) |
-| GET | `/files-static/{name}` | yes | self-hosted Perspective viewer assets (pinned 5.12.0) |
-| POST | `/tenants/{slug}/settings` | yes | update display name / base URL / credentials |
-| POST | `/tenants/{slug}/run` | yes | start a pipeline run |
-| POST | `/tenants/{slug}/cancel` | yes | cancel a running pipeline |
-| POST | `/tenants/{slug}/compress` | yes | start a compress & encrypt batch (AES-256 zips; originals deleted after verify) |
-| POST | `/tenants/{slug}/compressed/delete` | yes | delete all encrypted archive batches |
-| GET | `/tenants/{slug}/files/download` | yes | one encrypted archive (`?batch=`, `?name=`), attachment |
-| GET / POST | `/settings` | yes | app settings: extracts root + concurrency cap |
-
-> The row-estimate endpoints (`POST`/`GET /tenants/{slug}/estimate`) were removed from the
-> console; the modules behind them (`console/estimate.py`, `console/estimate_worker.py`)
-> remain in the repo but have no web surface.
+- **Clerk sessions.** Every route requires a verified Clerk session token (`__session`
+  cookie set by ClerkJS, or a Bearer token), verified locally against `CLERK_JWT_KEY`
+  via `clerk_backend_api.authenticate_request`, with `authorized_parties` pinned to the
+  console origins (`CLERK_AUTHORIZED_PARTIES`, defaulting to localhost:8000).
+- **Sign-in.** `/login` renders ClerkJS sign-in (hosted to the Clerk Frontend API);
+  on success ClerkJS sets the cookie and the page returns to `?next=` (same-site paths
+  only). ClerkJS loads on every console page to keep the short-lived session token fresh.
+- **Sign-out.** `POST /logout` renders a page that calls `Clerk.signOut()` and returns
+  to `/login`.
+- **Everything is gated** except `GET /healthz` and `/login`. The mounted marimo metrics
+  app verifies the same token at the ASGI level (including websockets).
+- Config: `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` (PEM), `CLERK_PUBLISHABLE_KEY`,
+  `CLERK_AUTHORIZED_PARTIES`. Missing `CLERK_SECRET_KEY` fails every gated request.
 
 ## Conventions
 
