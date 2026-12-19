@@ -44,15 +44,20 @@ and values are never printed or logged.
 
 ## Runs
 
-A run launches the pipeline in the background — full runs take ~45+ minutes —
-with the tenant's `.dlt` as its `DLT_HOME`. The run form takes an optional
-date range (defaults to the last 30 UTC days); the tenant page shows live
-status, per-stage milestones, and a log tail while it runs.
+A run launches the pipeline in the background — with concurrent fan-outs a
+full three-year-window run lands in about five minutes (it was ~45+; shorter
+windows are faster) — with the tenant's `.dlt` as its `DLT_HOME`. The run
+form takes an optional date range (defaults to the last 30 UTC days); the
+tenant page shows live status and per-stage milestones while it runs, each
+stage's outcome one click away.
 
 - **Cancel** sends SIGTERM to the run's process group and escalates to SIGKILL
   after a 10-second grace period.
 - **Concurrency** is capped (Settings page); starting a run beyond the cap is
   refused.
+- **Fan-out concurrency**: the pipeline's API fan-out loops run on 8 workers
+  by default (`UKG_EXTRACT_WORKERS` env, clamped to the 50-connection pool
+  ceiling); lower it if the tenant ever rate-limits.
 - **No run history**: each run recreates the tenant's extracts from scratch.
 
 ## Files and viewer

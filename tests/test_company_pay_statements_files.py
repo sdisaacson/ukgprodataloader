@@ -210,6 +210,29 @@ def test_request_bodies_ask_for_per_page_1000(tmp_path, monkeypatch):
     assert all(b["per_Page"] == 1000 for b in client.bodies)
 
 
+def test_stage2_resource_body_asks_for_per_page_1000(monkeypatch):
+    """The dlt resource body pins the literal too (production uses the direct runner)."""
+    from dlt.common.pendulum import pendulum
+
+    client = _FakeClient({"SALW": [[{"grosswagescurrent": 1.5}]]})
+    monkeypatch.setattr(m, "_client", lambda: client)
+    monkeypatch.setattr(
+        m,
+        "_range",
+        lambda: (
+            pendulum.parse("2026-11-19T00:00:00.000Z"),
+            pendulum.parse("2026-12-19T23:59:59.000Z"),
+        ),
+    )
+    monkeypatch.setitem(m._CACHE, "pay_groups", ["SALW"])
+
+    rows = list(m.company_pay_statements())
+
+    assert rows
+    assert client.bodies
+    assert all(b["per_Page"] == 1000 for b in client.bodies)
+
+
 def test_concurrent_run_is_deterministic(tmp_path, monkeypatch):
     """Two runs over the same data produce byte-identical filenames and counters."""
     pages = {

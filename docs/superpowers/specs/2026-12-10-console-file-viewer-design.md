@@ -1,7 +1,7 @@
 # Console file viewer (Perspective WASM grid) — short design
 
 **Date:** 2026-12-10
-**Status:** awaiting approval
+**Status:** approved 2026-12-18 (user reconfirmed per-file scope; implementation shipped earlier)
 
 ## Intent
 

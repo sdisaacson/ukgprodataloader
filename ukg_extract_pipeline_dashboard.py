@@ -636,9 +636,10 @@ def _per_pay_date(path: str):
     if dates is None:
         raise RuntimeError("run stage paygroup_payperiods first")
     client = _client()
-    rows_for = lambda pay_date: list(  # noqa: E731
-        _fetch_all(client, path, {"payDate": pay_date, "per_Page": PER_PAGE})
-    )
+
+    def rows_for(pay_date: str) -> list[dict]:
+        return list(_fetch_all(client, path, {"payDate": pay_date, "per_Page": PER_PAGE}))
+
     for item_rows in _map_concurrent(rows_for, dates):
         yield from item_rows
 
@@ -687,9 +688,10 @@ def _per_employee(path: str, id_param: str):
         print(f"{path}: no in-range employees, writing empty output")
         return
     client = _client()
-    rows_for = lambda employee_id: list(  # noqa: E731
-        _fetch_all(client, path, {id_param: employee_id, "per_Page": PER_PAGE})
-    )
+
+    def rows_for(employee_id: str) -> list[dict]:
+        return list(_fetch_all(client, path, {id_param: employee_id, "per_Page": PER_PAGE}))
+
     for item_rows in _map_concurrent(rows_for, sorted(employee_ids)):
         yield from item_rows
 

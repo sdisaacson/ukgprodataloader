@@ -141,6 +141,39 @@ def test_fan_out_params_ask_for_per_page_1000(monkeypatch):
     assert all(p["per_Page"] == m.PER_PAGE for p in client.params_seen)
 
 
+def test_stage1_fetch_asks_for_per_page_1000(monkeypatch):
+    """Stage-1's calendar fetch pins the literal page size (grep-gate backup)."""
+    from dlt.common.pendulum import pendulum
+
+    import ukg_extract_pipeline_dashboard as m
+
+    class _ParamClient:
+        def __init__(self):
+            self.params_seen = []
+
+        def paginate(self, path, params=None, paginator=None):
+            self.params_seen.append(dict(params))
+            yield [{"payGroup": "G1", "payDate": "2026-12-04T00:00:00.000Z"}]
+
+    client = _ParamClient()
+    monkeypatch.setattr(m, "_client", lambda: client)
+    monkeypatch.setattr(
+        m,
+        "_range",
+        lambda: (
+            pendulum.parse("2026-11-19T00:00:00.000Z"),
+            pendulum.parse("2026-12-19T23:59:59.000Z"),
+        ),
+    )
+    # the resource writes the caches at the end; keep the module dict clean
+    monkeypatch.setattr(m, "_CACHE", {})
+
+    rows = list(m.paygroup_payperiods())
+    assert rows
+    assert client.params_seen
+    assert all(p["per_Page"] == 1000 for p in client.params_seen)
+
+
 def test_worker_count_reads_env(monkeypatch):
     import ukg_extract_pipeline_dashboard as m
 
@@ -215,6 +248,9 @@ def test_per_date_requests_overlap(monkeypatch):
 
     import ukg_extract_pipeline_dashboard as m
 
+    # pin the pool size so an ambient UKG_EXTRACT_WORKERS=1 can't serialise
+    # this test into a guaranteed barrier timeout
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "2")
     barrier = threading.Barrier(2, timeout=5)
 
     class _BlockingClient:
