@@ -30,6 +30,8 @@ def test_non_ascii_password_rejected(client):
 
 def test_missing_password_setup_fails(tmp_path, monkeypatch):
     monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
+    # point away from the repo's console/.password so this holds on any machine
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "absent" / ".password")
     with pytest.raises(RuntimeError):
         create_app(tenants_root=tmp_path / "t", settings_file=tmp_path / "s.json")
 
