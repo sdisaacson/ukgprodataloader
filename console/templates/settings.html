@@ -3,22 +3,32 @@
 {% block content %}
 <h1>Settings</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if saved %}<p class="saved">Settings saved.</p>{% endif %}
 <form method="post" action="/settings">
-  <label>Extracts root <input name="extracts_root" value="{{ extracts_root }}"></label>
-  <label>Concurrency cap <input name="concurrency_cap" type="number" min="1" value="{{ concurrency_cap }}"></label>
-  <label>SMTP host <input name="smtp_host" value="{{ smtp_host }}"></label>
-  <label>SMTP port <input name="smtp_port" type="number" value="{{ smtp_port }}"></label>
-  <label>Sender address <input name="smtp_from" value="{{ smtp_from }}"></label>
-  <label>Username (blank = no auth) <input name="smtp_user" value="{{ smtp_user }}"></label>
-  <label>TLS mode
-    <select name="smtp_tls">
-      <option value="starttls" {% if smtp_tls == "starttls" %}selected{% endif %}>STARTTLS (port 587)</option>
-      <option value="ssl" {% if smtp_tls == "ssl" %}selected{% endif %}>SSL (port 465)</option>
-      <option value="none" {% if smtp_tls == "none" %}selected{% endif %}>None</option>
-    </select>
-  </label>
-  <p><small>Password comes from the SMTP_PASSWORD environment variable. SMTP is used to
-    deliver archive passphrases to each tenant's contact email.</small></p>
+  <fieldset>
+    <legend>General</legend>
+    <label>Extracts root <input name="extracts_root" value="{{ extracts_root }}"></label>
+    <p><small>Folder where pipeline extracts are written; encrypted archives are
+      created beside them.</small></p>
+    <label>Concurrency cap <input name="concurrency_cap" type="number" min="1" value="{{ concurrency_cap }}"></label>
+    <p><small>How many tenants may run pipelines at the same time.</small></p>
+  </fieldset>
+  <fieldset>
+    <legend>SMTP Settings</legend>
+    <label>SMTP host <input name="smtp_host" value="{{ smtp_host }}"></label>
+    <label>SMTP port <input name="smtp_port" type="number" value="{{ smtp_port }}"></label>
+    <label>Username <input name="smtp_user" value="{{ smtp_user }}"></label>
+    <p><small>Also used as the sender address. Blank username = no authentication.
+      Password comes from the SMTP_PASSWORD environment variable. SMTP delivers
+      archive passphrases to each tenant's contact email.</small></p>
+    <label>TLS mode
+      <select name="smtp_tls">
+        <option value="starttls" {% if smtp_tls == "starttls" %}selected{% endif %}>STARTTLS (port 587)</option>
+        <option value="ssl" {% if smtp_tls == "ssl" %}selected{% endif %}>SSL (port 465)</option>
+        <option value="none" {% if smtp_tls == "none" %}selected{% endif %}>None</option>
+      </select>
+    </label>
+  </fieldset>
   <button type="submit">Save settings</button>
 </form>
 {% endblock %}

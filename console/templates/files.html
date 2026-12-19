@@ -3,7 +3,9 @@
 {% block head %}
 <style>
   details.files-collapse > summary { font-size: 0.9rem; margin-bottom: 0.5rem; }
-  .files-controls label.row-item { flex-direction: row; align-items: center; gap: 0.4rem; }
+  .table-heading { display: flex; align-items: center; gap: 0.5rem; margin: 1.25rem 0 0.25rem; }
+  .table-heading h2 { margin: 0; }
+  .compress-bar small { color: var(--slate); }
 </style>
 {% endblock %}
 {% block content %}
@@ -39,23 +41,49 @@
 {% endif %}
 
 <h2>Compress and encrypt</h2>
-<div class="card">
-  <form method="post" action="/tenants/{{ tenant.slug }}/compress" id="compress-form">
-    <div class="row files-controls">
-      <label class="row-item"><input type="checkbox" id="compress-all"> Compress All</label>
-      {% for table, entries in files|groupby('table') %}
-      <label class="row-item"><input type="checkbox" name="tables" value="{{ table }}" class="table-check">
-        {{ table }} <small>({{ entries|length }})</small></label>
-      {% endfor %}
-    </div>
+<form method="post" action="/tenants/{{ tenant.slug }}/compress" id="compress-form">
+  <div class="row compress-bar">
+    <label class="row-item"><input type="checkbox" id="compress-all"> Compress All</label>
     <button type="submit">Compress and Encrypt</button>
-  </form>
-  <form method="post" action="/tenants/{{ tenant.slug }}/compressed/delete" id="delete-compressed-form">
-    <button type="submit" class="secondary">Delete compressed files</button>
-  </form>
-  <p><small>Encryption replaces the originals: each selected table becomes one AES-256
-    encrypted .zip, and the plaintext extract files are deleted after verification.</small></p>
-</div>
+    <button type="submit" class="secondary" form="delete-compressed-form">Delete compressed files</button>
+    <small>Encryption replaces the originals: each selected table becomes one AES-256
+      encrypted .zip, and the plaintext extract files are deleted after verification.</small>
+  </div>
+
+  {% if not files %}
+  <p>No completed extracts yet. Run the pipeline first.</p>
+  {% endif %}
+
+  {% macro file_table(entries, slug) %}
+  <table class="files">
+    <tr><th>file</th><th>size</th><th></th></tr>
+    {% for f in entries %}
+    <tr>
+      <td>{{ f.name }}</td>
+      <td title="{{ f.size }} bytes">{{ f.size|filesize }}</td>
+      <td><a href="/tenants/{{ slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endmacro %}
+
+  {% for table, entries in files|groupby('table') %}
+  <div class="table-heading">
+    <label><input type="checkbox" name="tables" value="{{ table }}" class="table-check"></label>
+    <h2>{{ table }} <small>· {{ entries|length }} file{{ 's' if entries|length != 1 }}</small></h2>
+  </div>
+  {% if entries|length > 10 %}
+  <details class="files-collapse">
+    <summary>{{ entries|length }} files · click to expand</summary>
+    {{ file_table(entries, tenant.slug) }}
+  </details>
+  {% else %}
+  {{ file_table(entries, tenant.slug) }}
+  {% endif %}
+  {% endfor %}
+</form>
+
+<form method="post" action="/tenants/{{ tenant.slug }}/compressed/delete" id="delete-compressed-form"></form>
 
 <dialog id="compress-confirm">
   <p>Create encrypted archives for <strong id="compress-count"></strong>?
@@ -75,35 +103,6 @@
     <form method="dialog"><button class="secondary" type="submit" autofocus>Keep them</button></form>
   </menu>
 </dialog>
-
-{% if not files %}
-<p>No completed extracts yet. Run the pipeline first.</p>
-{% endif %}
-
-{% macro file_table(entries, slug) %}
-<table class="files">
-  <tr><th>file</th><th>size</th><th></th></tr>
-  {% for f in entries %}
-  <tr>
-    <td>{{ f.name }}</td>
-    <td title="{{ f.size }} bytes">{{ f.size|filesize }}</td>
-    <td><a href="/tenants/{{ slug }}/files/view?file={{ f.rel | urlencode }}">view</a></td>
-  </tr>
-  {% endfor %}
-</table>
-{% endmacro %}
-
-{% for table, entries in files|groupby('table') %}
-<h2>{{ table }} <small>· {{ entries|length }} file{{ 's' if entries|length != 1 }}</small></h2>
-{% if entries|length > 10 %}
-<details class="files-collapse">
-  <summary>{{ entries|length }} files · click to expand</summary>
-  {{ file_table(entries, tenant.slug) }}
-</details>
-{% else %}
-{{ file_table(entries, tenant.slug) }}
-{% endif %}
-{% endfor %}
 
 {% if batches %}
 <h2>Encrypted archives</h2>

@@ -175,3 +175,23 @@ def test_passphrase_panel_notes_skipped_email(client, tmp_path):
     assert r.status_code == 302
     page = client.get("/tenants/retail-department/files").text
     assert "No contact email" not in page or "billing@customer.example" in page
+
+
+def test_compress_checkboxes_sit_in_the_headings(client, tmp_path):
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path)
+    tables_dir = tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    pd = tables_dir / "person_details"
+    pd.mkdir(parents=True, exist_ok=True)
+    (pd / "person_details.csv").write_text("id\n7\n", encoding="utf-8")
+    page = client.get("/tenants/retail-department/files").text
+    # Compress All sits above the per-table headings
+    assert page.index('id="compress-all"') < page.index("pay_register.csv")
+    # each heading has its own checkbox directly before it
+    i = page.index('value="pay_register"')
+    assert i < page.index("pay_register <small")
+    j = page.index('value="person_details"')
+    assert j < page.index("person_details <small")
+    # the old checkbox-row card is gone
+    assert "files-controls" not in page

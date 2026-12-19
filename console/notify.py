@@ -39,8 +39,10 @@ def send_passphrase_email(
         "Encrypted archives in this batch:",
         *(f"  - {name}" for name in archive_names),
         "",
-        "To open an archive, use 7-Zip or WinZip (Windows), Keka (macOS) or another",
-        "AES-capable unzip tool: open the .zip file and type the passphrase when asked.",
+        "To open an archive, use 7-Zip or WinZip (Windows) or Keka (macOS): open the",
+        ".zip file and type the passphrase when asked.",
+        "On Linux, use p7zip:  7z x <archive>.zip   (prompts for the passphrase;",
+        "or pass it with -p). The classic unzip command cannot open AES zips.",
         "Keep this email - the passphrase is not stored anywhere else.",
     ]
     msg = EmailMessage()

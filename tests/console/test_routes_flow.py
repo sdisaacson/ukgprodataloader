@@ -175,7 +175,7 @@ def test_settings_page_updates_root(client, tmp_path):
         follow_redirects=False,
     )
     assert r.status_code == 302
-    assert r.headers["location"] == "/settings"
+    assert r.headers["location"] == "/settings?saved=1"
     page = client.get("/settings")
     assert str(target) in page.text
     assert 'value="3"' in page.text
@@ -367,16 +367,20 @@ def test_tenant_page_keeps_chosen_dates_after_run(client, tmp_path):
     assert 'value="2021-03-31"' in page
 
 
-def test_app_settings_save_smtp_fields(client):
+def test_app_settings_save_smtp_fields(client, tmp_path):
+    from console import appsettings
+
     r = client.post("/settings", data={
         "extracts_root": "/tmp/x", "concurrency_cap": "2",
         "smtp_host": "smtp.example.com", "smtp_port": "587",
-        "smtp_from": "extracts@example.com", "smtp_user": "", "smtp_tls": "starttls",
+        "smtp_user": "extracts@example.com", "smtp_tls": "starttls",
     }, follow_redirects=False)
     assert r.status_code == 302
     page = client.get("/settings").text
     assert 'value="smtp.example.com"' in page
     assert 'value="extracts@example.com"' in page
+    s = appsettings.load_settings(tmp_path / "settings.json")
+    assert s.smtp_from == "extracts@example.com"  # username doubles as sender
 
 
 def test_tenant_settings_save_contact_email(client, tmp_path):
@@ -403,5 +407,23 @@ def test_settings_page_single_form_covers_all_fields(client):
     page = client.get("/settings").text
     assert page.count('action="/settings"') == 1  # one settings form, not a broken sub-form
     for name in ("extracts_root", "concurrency_cap", "smtp_host", "smtp_port",
-                 "smtp_from", "smtp_user", "smtp_tls"):
+                 "smtp_user", "smtp_tls"):  # no sender box: username doubles as sender
         assert f'name="{name}"' in page
+
+
+def test_settings_saved_feedback_username_sender_and_blocks(client, tmp_path):
+    from console import appsettings
+
+    r = client.post("/settings", data={
+        "extracts_root": "/tmp/x", "concurrency_cap": "2",
+        "smtp_host": "smtp.example.com", "smtp_port": "587",
+        "smtp_user": "extracts@example.com", "smtp_tls": "starttls",
+    }, follow_redirects=True)
+    assert "saved=1" in str(r.url)
+    assert "Settings saved." in r.text                      # save feedback (item 3)
+    assert 'name="smtp_from"' not in r.text                 # sender box removed (item 4)
+    assert "SMTP Settings" in r.text                        # block outline (item 5)
+    assert "pipeline extracts are written" in r.text        # extracts-root caption (item 2)
+    # the username is used as the sender address
+    s = appsettings.load_settings(tmp_path / "settings.json")
+    assert s.smtp_from == "extracts@example.com" and s.smtp_user == "extracts@example.com"

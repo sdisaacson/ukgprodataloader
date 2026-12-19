@@ -38,6 +38,7 @@ def test_sends_message_with_passphrase(monkeypatch):
     assert sent["conn"] == ("smtp.example.com", 587)
     assert sent["tls"] == "starttls" and sent["auth"] == ("extracts@example.com", "pw")
     assert "SECRET-PASS" in sent["msg"] and "pay_register.zip" in sent["msg"] and "7-Zip" in sent["msg"]
+    assert "7z x" in sent["msg"] and "unzip" in sent["msg"]  # Linux decrypt guidance
     assert "billing@customer.example" in sent["msg"]  # To header
 
 

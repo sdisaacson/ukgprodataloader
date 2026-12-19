@@ -504,13 +504,14 @@ def brand_static(name: str):
 
 
 @router.get("/settings")
-def app_settings_form(request: Request, error: str = ""):
+def app_settings_form(request: Request, error: str = "", saved: str = Query(default="")):
     s = appsettings.load_settings(_settings_file(request))
     return _templates(request).TemplateResponse(
         request,
         "settings.html",
         {
             "error": error,
+            "saved": saved,
             "extracts_root": str(s.extracts_root),
             "concurrency_cap": s.concurrency_cap,
             "smtp_host": s.smtp_host,
@@ -529,7 +530,6 @@ def app_settings_submit(
     concurrency_cap: str = Form(default=""),
     smtp_host: str = Form(default=""),
     smtp_port: str = Form(default=""),
-    smtp_from: str = Form(default=""),
     smtp_user: str = Form(default=""),
     smtp_tls: str = Form(default="starttls"),
 ):
@@ -547,6 +547,7 @@ def app_settings_submit(
         return _redirect("/settings", "smtp_port must be an integer")
     if smtp_tls not in appsettings.TLS_MODES:
         return _redirect("/settings", "smtp_tls must be one of starttls, ssl, none")
+    smtp_user = smtp_user.strip()
     appsettings.save_settings(
         _settings_file(request),
         appsettings.AppSettings(
@@ -554,9 +555,9 @@ def app_settings_submit(
             concurrency_cap=cap,
             smtp_host=smtp_host.strip(),
             smtp_port=port,
-            smtp_from=smtp_from.strip(),
-            smtp_user=smtp_user.strip(),
+            smtp_from=smtp_user,  # the username doubles as the sender address
+            smtp_user=smtp_user,
             smtp_tls=smtp_tls,
         ),
     )
-    return _redirect("/settings")
+    return _redirect("/settings?saved=1")
