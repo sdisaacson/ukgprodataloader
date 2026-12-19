@@ -103,6 +103,7 @@
     <label>Client ID <input name="client_id" type="password" autocomplete="off"{% if saved.client_id %} placeholder="{{ placeholder }}"{% endif %}></label>
     <label>Username <input name="username" type="password" autocomplete="off"{% if saved.username %} placeholder="{{ placeholder }}"{% endif %}></label>
     <label>Password <input name="password" type="password" autocomplete="off"{% if saved.password %} placeholder="{{ placeholder }}"{% endif %}></label>
+    <label>Contact email <input name="contact_email" type="email" value="{{ tenant.contact_email }}"></label>
     <button type="submit">Save settings</button>
   </form>
 </details>

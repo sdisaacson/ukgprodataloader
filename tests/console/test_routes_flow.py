@@ -377,3 +377,21 @@ def test_app_settings_save_smtp_fields(client):
     page = client.get("/settings").text
     assert 'value="smtp.example.com"' in page
     assert 'value="extracts@example.com"' in page
+
+
+def test_tenant_settings_save_contact_email(client, tmp_path):
+    create_retail(client)
+    r = client.post("/tenants/retail-department/settings", data={
+        "display_name": "", "base_url": "https://servicet.ultipro.com", "api_key": "",
+        "client_id": "", "username": "", "password": "",
+        "contact_email": "billing@customer.example",
+    }, follow_redirects=False)
+    assert r.status_code == 302
+    assert "error=" not in r.headers["location"]
+    assert "billing@customer.example" in client.get("/tenants/retail-department").text
+    # invalid address is refused
+    r = client.post("/tenants/retail-department/settings", data={
+        "display_name": "", "base_url": "https://servicet.ultipro.com", "api_key": "",
+        "client_id": "", "username": "", "password": "", "contact_email": "not-an-email",
+    }, follow_redirects=False)
+    assert "error=" in r.headers["location"]

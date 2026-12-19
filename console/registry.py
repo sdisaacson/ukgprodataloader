@@ -14,6 +14,7 @@ TENANT_FILE = "tenant.json"
 class Tenant:
     slug: str
     display_name: str
+    contact_email: str = ""
 
 
 def slugify(display_name: str) -> str:
@@ -47,7 +48,15 @@ def get_tenant(tenants_root: Path, slug: str) -> Tenant:
         data = json.loads((tenant_dir(tenants_root, slug) / TENANT_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise KeyError(slug) from None
-    return Tenant(slug=slug, display_name=data["display_name"])
+    return Tenant(slug=slug, display_name=data["display_name"], contact_email=data.get("contact_email", ""))
+
+
+def set_contact_email(tenant_dir: Path, email: str) -> None:
+    """Store/clear contact_email in tenant.json ("" clears)."""
+    f = Path(tenant_dir) / TENANT_FILE
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["contact_email"] = email
+    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def list_tenants(tenants_root: Path) -> list[Tenant]:

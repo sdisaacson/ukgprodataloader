@@ -160,9 +160,13 @@ def tenant_settings(
     client_id: str = Form(default=""),
     username: str = Form(default=""),
     password: str = Form(default=""),
+    contact_email: str = Form(default=""),
 ):
     _tenant_or_404(request, slug)  # guard before mutating anything
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
+    contact_email = contact_email.strip()
+    if contact_email and "@" not in contact_email:
+        return _redirect(f"/tenants/{slug}", "contact email must contain @")
     try:
         secretsio.apply_settings_update(
             tenant_dir,
@@ -176,6 +180,7 @@ def tenant_settings(
         return _redirect(f"/tenants/{slug}", str(e))
     if display_name.strip():
         _set_display_name(tenant_dir, display_name)
+    registry.set_contact_email(tenant_dir, contact_email)  # blank clears
     return _redirect(f"/tenants/{slug}")
 
 

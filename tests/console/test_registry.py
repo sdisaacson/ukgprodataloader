@@ -1,7 +1,7 @@
 # tests/console/test_registry.py
 import json, pytest
 from console.registry import (Tenant, create_tenant, get_tenant,
-                              list_tenants, slugify, tenant_dir)
+                              list_tenants, set_contact_email, slugify, tenant_dir)
 
 def test_create_writes_layout(tmp_path):
     slug = create_tenant(tmp_path, "Retail Department")
@@ -25,3 +25,13 @@ def test_list_sorted_and_skips_strays(tmp_path):
     create_tenant(tmp_path, "Alpha")
     (tmp_path / "not-a-tenant.txt").write_text("x")
     assert [t.slug for t in list_tenants(tmp_path)] == ["alpha", "beta-co"]
+
+
+def test_contact_email_round_trip(tmp_path):
+    slug = create_tenant(tmp_path, "Retail Department")
+    d = tenant_dir(tmp_path, slug)
+    assert get_tenant(tmp_path, slug).contact_email == ""
+    set_contact_email(d, "billing@customer.example")
+    assert get_tenant(tmp_path, slug).contact_email == "billing@customer.example"
+    set_contact_email(d, "")
+    assert get_tenant(tmp_path, slug).contact_email == ""
