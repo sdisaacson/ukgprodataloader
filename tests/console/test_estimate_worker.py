@@ -14,7 +14,7 @@ from console.estimate_worker import (
 
 
 def link_for(page: int) -> dict:
-    return {"last": {"url": f"https://x/payroll?per_Page=500&page={page}&foo=bar"}}
+    return {"last": {"url": f"https://x/payroll?per_Page=1000&page={page}&foo=bar"}}
 
 
 def test_last_page_from_links_parses_page_param():
@@ -28,8 +28,8 @@ def test_last_page_from_links_absent_returns_none():
 
 
 def test_total_from_last_page():
-    assert total_from_last_page(312, 9) == 8 * 500 + 312
-    assert total_from_last_page(500, 2) == 1000
+    assert total_from_last_page(312, 9) == 8 * 1000 + 312
+    assert total_from_last_page(1000, 2) == 2000
 
 
 def test_binary_search_short_single_page():
@@ -39,13 +39,13 @@ def test_binary_search_short_single_page():
 
 
 def test_binary_search_partial_last():
-    fetch = make_pages([500, 500, 120])
+    fetch = make_pages([1000, 1000, 120])
     assert binary_search_last_page(fetch) == (3, 120)
 
 
 def test_binary_search_exact_multiple():
-    fetch = make_pages([500, 500, 500, 500, 0])
-    assert binary_search_last_page(fetch) == (4, 500)
+    fetch = make_pages([1000, 1000, 1000, 1000, 0])
+    assert binary_search_last_page(fetch) == (4, 1000)
 
 
 def test_binary_search_empty():
@@ -55,9 +55,9 @@ def test_binary_search_empty():
 
 
 def test_binary_search_deep_is_log_requests():
-    fetch = make_pages([500] * 500 + [0])   # 500 full pages
+    fetch = make_pages([1000] * 500 + [0])   # 500 full pages
     pages, rows = binary_search_last_page(fetch)
-    assert (pages, rows) == (500, 500)
+    assert (pages, rows) == (500, 1000)
     assert len(fetch.calls) <= 21           # ~2·log2(500)+1, not 501
 
 
@@ -113,7 +113,7 @@ class FakeClient:
         return self.get_fn(path, params)
 
 
-CAL_KEY = ("payroll/v1/paygroup-payperiods", (("page", 1), ("per_Page", 500)))
+CAL_KEY = ("payroll/v1/paygroup-payperiods", (("page", 1), ("per_Page", 1000)))
 START = pendulum.parse("2026-11-19T00:00:00.000Z")
 END = pendulum.parse("2026-12-19T23:59:59.000Z")
 
@@ -126,14 +126,14 @@ def test_build_report_counts_everything():
                 + [{"payGroup": "ALPHA", "payDate": "2026-05-01T00:00:00.000Z"}])  # out of range
     c.link_pages[CAL_KEY] = [cal_rows]
     dates = ["2026-12-01T00:00:00.000Z", "2026-12-15T00:00:00.000Z"]  # in-range dates
-    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", dates[0]), ("per_Page", 500)))] = [
+    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", dates[0]), ("per_Page", 1000)))] = [
         [{"employeeId": "E1"}, {"employeeId": "E2"}]]
-    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", dates[1]), ("per_Page", 500)))] = [
+    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", dates[1]), ("per_Page", 1000)))] = [
         [{"employeeId": "E2"}, {"employeeId": "E3"}]]
     def post_fn(group, page):
         if group != "ALPHA":
             return []  # BETA/GAMMA have no statements in range
-        return ([{"row": i} for i in range(500)] if page <= 3
+        return ([{"row": i} for i in range(1000)] if page <= 3
                 else ([{"row": 0}] * 120 if page == 4 else []))
 
     c.post_fn = post_fn
@@ -143,11 +143,11 @@ def test_build_report_counts_everything():
     def get_fn(path, params):
         if params["payDate"] == dates[0]:
             if params.get("page", 1) == 1:
-                return FakeResponse([{"d": i} for i in range(500)],
-                                    links={"last": {"url": "https://x?per_Page=500&page=2"}})
+                return FakeResponse([{"d": i} for i in range(1000)],
+                                    links={"last": {"url": "https://x?per_Page=1000&page=2"}})
             return FakeResponse([{"d": i} for i in range(37)])
         return FakeResponse([{"d": i} for i in range(88)],
-                            links={"last": {"url": "https://x?per_Page=500&page=1"}})
+                            links={"last": {"url": "https://x?per_Page=1000&page=1"}})
 
     c.get_fn = get_fn
 
@@ -157,11 +157,11 @@ def test_build_report_counts_everything():
     assert report["calendar"] == {"rows_total": 4, "pages": 1, "in_range_pay_dates": 2,
                                   "in_range_pay_groups": ["ALPHA", "GAMMA"],
                                   "all_pay_groups": ["ALPHA", "BETA", "GAMMA"]}
-    assert report["pay_statements"]["groups"] == [{"pay_group": "ALPHA", "rows": 1620, "pages": 4}]
+    assert report["pay_statements"]["groups"] == [{"pay_group": "ALPHA", "rows": 3120, "pages": 4}]
     assert report["pay_statements"]["empty_groups"] == ["BETA", "GAMMA"]
-    assert report["pay_statements"]["rows_total"] == 1620
+    assert report["pay_statements"]["rows_total"] == 3120
     assert report["pay_register"] == {"rows": 4, "pages": 2, "unique_employees": 3}
-    assert report["payroll_deductions"] == {"rows": 500 + 37 + 88}  # d1: full page 1 + 37 on last; d2: 88
+    assert report["payroll_deductions"] == {"rows": 1000 + 37 + 88}  # d1: full page 1 + 37 on last; d2: 88
     assert report["employee_files"] == {"minimum_rows": 3, "files": [
         "employee_employment_details", "employee_job_history_details",
         "employee_compensation_details", "person_details"]}
@@ -174,16 +174,16 @@ def test_deductions_without_last_link_walks():
     c = FakeClient()
     d = "2026-12-01T00:00:00.000Z"
     c.link_pages[CAL_KEY] = [[{"payGroup": "ALPHA", "payDate": d}]]
-    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", d), ("per_Page", 500)))] = [
+    c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [
         [{"employeeId": "E1"}]]
-    # deductions page 1 carries no rel=last -> walk fallback, 2 pages (500 + 20)
+    # deductions page 1 carries no rel=last -> walk fallback, 2 pages (1000 + 20)
     c.get_fn = lambda path, params: FakeResponse([], links={})
-    c.link_pages[("payroll/v1/payroll-deductions-history", (("page", 1), ("payDate", d), ("per_Page", 500)))] = [
-        [{"x": i} for i in range(500)], [{"x": i} for i in range(20)]]
+    c.link_pages[("payroll/v1/payroll-deductions-history", (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [
+        [{"x": i} for i in range(1000)], [{"x": i} for i in range(20)]]
 
     report = build_report(c, START, END)
 
-    assert report["payroll_deductions"] == {"rows": 520}
+    assert report["payroll_deductions"] == {"rows": 1020}
     assert report["api_requests"] == 6  # 1 cal + 1 stmt probe (ALPHA empty) + 1 register + 1 ded GET + 2 ded walk
 
 
@@ -208,9 +208,9 @@ def test_employee_id_deduped_across_dates():
     c.link_pages[CAL_KEY] = [[{"payGroup": "ALPHA", "payDate": d1},
                               {"payGroup": "ALPHA", "payDate": d2}]]
     for d in (d1, d2):
-        c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", d), ("per_Page", 500)))] = [
+        c.link_pages[("payroll/v1/pay-register", (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [
             [{"employeeId": "E9"}]]
-        c.link_pages[("payroll/v1/payroll-deductions-history", (("page", 1), ("payDate", d), ("per_Page", 500)))] = [
+        c.link_pages[("payroll/v1/payroll-deductions-history", (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [
             []]
     c.get_fn = lambda path, params: FakeResponse([], links={})  # no rel=last -> walk (empty)
 

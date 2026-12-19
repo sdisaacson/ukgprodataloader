@@ -53,6 +53,9 @@ from metrics_logger import record_pipeline_metrics, save_metrics_to_sqlite
 
 UKG_DATE_FMT = "%Y-%m-%dT%H:%M:%S.000Z"
 
+# rows requested per page on every UKG REST request (platform max is 1000)
+PER_PAGE = 1000
+
 # in-range window + cross-stage lookups, populated by earlier stages in the
 # same process (load_all runs stages sequentially)
 _RANGE: dict = {}
@@ -313,7 +316,7 @@ def paygroup_payperiods() -> Iterator[dict]:
     start, end = _range()
     pay_groups: set = set()
     pay_dates: set = set()
-    for row in _fetch_all(client, "payroll/v1/paygroup-payperiods", {"per_Page": 500}):
+    for row in _fetch_all(client, "payroll/v1/paygroup-payperiods", {"per_Page": PER_PAGE}):
         pg = row.get("payGroup")
         pd = row.get("payDate")
         if pg:
@@ -389,7 +392,7 @@ def company_pay_statements() -> Iterator[dict]:
             "endDate": end.strftime(UKG_DATE_FMT),
             "payGroup": pay_group,
             "page": 1,
-            "per_Page": 500,
+            "per_Page": PER_PAGE,
             "pagesCount": 1,
         }
         for page in client.paginate(
@@ -426,7 +429,7 @@ def _run_company_pay_statements(*, progress: bool = False) -> dict:
             "endDate": end.strftime(UKG_DATE_FMT),
             "payGroup": pay_group,
             "page": 1,
-            "per_Page": 500,
+            "per_Page": PER_PAGE,
             "pagesCount": 1,
         }
         group_pages = group_rows = group_bytes = 0
@@ -564,7 +567,7 @@ def _per_pay_date(path: str):
         raise RuntimeError("run stage paygroup_payperiods first")
     client = _client()
     for pay_date in dates:
-        yield from _fetch_all(client, path, {"payDate": pay_date, "per_Page": 500})
+        yield from _fetch_all(client, path, {"payDate": pay_date, "per_Page": PER_PAGE})
 
 
 @dlt.resource(name="pay_register", write_disposition="replace")
@@ -612,7 +615,7 @@ def _per_employee(path: str, id_param: str):
         return
     client = _client()
     for employee_id in sorted(employee_ids):
-        yield from _fetch_all(client, path, {id_param: employee_id, "per_Page": 500})
+        yield from _fetch_all(client, path, {id_param: employee_id, "per_Page": PER_PAGE})
 
 
 @dlt.resource(

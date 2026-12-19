@@ -115,3 +115,27 @@ def test_client_session_logs_every_request(monkeypatch):
     from ukg_extract_pipeline_dashboard import _log_request_response
 
     assert client.session.hooks["response"] == [_log_request_response]
+
+
+def test_fan_out_params_ask_for_per_page_1000(monkeypatch):
+    """Per-date and per-employee GETs request PER_PAGE, never a literal."""
+    import ukg_extract_pipeline_dashboard as m
+
+    class _ParamClient:
+        def __init__(self):
+            self.params_seen = []
+
+        def paginate(self, path, params=None, paginator=None):
+            self.params_seen.append(dict(params))
+            yield [{"employeeId": "E1"}]
+
+    client = _ParamClient()
+    monkeypatch.setattr(m, "_client", lambda: client)
+    monkeypatch.setitem(m._CACHE, "pay_dates", ["2026-12-04T00:00:00.000Z"])
+    monkeypatch.setitem(m._CACHE, "pay_register_ran", True)
+    monkeypatch.setitem(m._CACHE, "employee_ids", {"E1"})
+
+    list(m.pay_register())
+    list(m.person_details())
+    assert client.params_seen
+    assert all(p["per_Page"] == m.PER_PAGE for p in client.params_seen)

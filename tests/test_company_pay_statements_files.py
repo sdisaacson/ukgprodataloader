@@ -199,6 +199,16 @@ def test_api_failure_propagates(tmp_path, monkeypatch):
         m._run_company_pay_statements()
 
 
+def test_request_bodies_ask_for_per_page_1000(tmp_path, monkeypatch):
+    client, _ = _stage_two_env(
+        monkeypatch,
+        tmp_path,
+        {"SALW": [[{"grosswagescurrent": 1.5}]]},
+    )
+    m._run_company_pay_statements()
+    assert all(b["per_Page"] == 1000 for b in client.bodies)
+
+
 def test_metric_rows_satisfy_dashboard_aggregations():
     rows = m._pay_statement_metric_rows(
         {"pages": 3, "rows": 1500, "bytes": 4096}, duration_sec=12.5
