@@ -365,3 +365,15 @@ def test_tenant_page_keeps_chosen_dates_after_run(client, tmp_path):
     page = client.get("/tenants/retail-department").text  # after finalization, too
     assert 'value="2021-01-01"' in page
     assert 'value="2021-03-31"' in page
+
+
+def test_app_settings_save_smtp_fields(client):
+    r = client.post("/settings", data={
+        "extracts_root": "/tmp/x", "concurrency_cap": "2",
+        "smtp_host": "smtp.example.com", "smtp_port": "587",
+        "smtp_from": "extracts@example.com", "smtp_user": "", "smtp_tls": "starttls",
+    }, follow_redirects=False)
+    assert r.status_code == 302
+    page = client.get("/settings").text
+    assert 'value="smtp.example.com"' in page
+    assert 'value="extracts@example.com"' in page

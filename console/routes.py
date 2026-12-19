@@ -432,6 +432,11 @@ def app_settings_form(request: Request, error: str = ""):
             "error": error,
             "extracts_root": str(s.extracts_root),
             "concurrency_cap": s.concurrency_cap,
+            "smtp_host": s.smtp_host,
+            "smtp_port": s.smtp_port,
+            "smtp_from": s.smtp_from,
+            "smtp_user": s.smtp_user,
+            "smtp_tls": s.smtp_tls,
         },
     )
 
@@ -441,6 +446,11 @@ def app_settings_submit(
     request: Request,
     extracts_root: str = Form(default=""),
     concurrency_cap: str = Form(default=""),
+    smtp_host: str = Form(default=""),
+    smtp_port: str = Form(default=""),
+    smtp_from: str = Form(default=""),
+    smtp_user: str = Form(default=""),
+    smtp_tls: str = Form(default="starttls"),
 ):
     try:
         cap = int(concurrency_cap)
@@ -450,8 +460,22 @@ def app_settings_submit(
         return _redirect("/settings", "concurrency_cap must be at least 1")
     if not extracts_root.strip():
         return _redirect("/settings", "extracts_root must be non-empty")
+    try:
+        port = int(smtp_port) if smtp_port.strip() else 0
+    except ValueError:
+        return _redirect("/settings", "smtp_port must be an integer")
+    if smtp_tls not in appsettings.TLS_MODES:
+        return _redirect("/settings", "smtp_tls must be one of starttls, ssl, none")
     appsettings.save_settings(
         _settings_file(request),
-        appsettings.AppSettings(extracts_root=Path(extracts_root), concurrency_cap=cap),
+        appsettings.AppSettings(
+            extracts_root=Path(extracts_root),
+            concurrency_cap=cap,
+            smtp_host=smtp_host.strip(),
+            smtp_port=port,
+            smtp_from=smtp_from.strip(),
+            smtp_user=smtp_user.strip(),
+            smtp_tls=smtp_tls,
+        ),
     )
     return _redirect("/settings")

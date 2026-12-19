@@ -1,4 +1,4 @@
-"""App-level settings (extracts root, concurrency cap) persisted as JSON."""
+"""App-level settings (extracts root, concurrency cap, SMTP) persisted as JSON."""
 
 import json
 from pathlib import Path
@@ -8,11 +8,19 @@ from console.config import CONSOLE_DIR
 
 DEFAULT_EXTRACTS_ROOT = CONSOLE_DIR / "extracts"
 DEFAULT_CONCURRENCY_CAP = 2
+TLS_MODES = ("starttls", "ssl", "none")
 
 
 class AppSettings(NamedTuple):
     extracts_root: Path
     concurrency_cap: int
+    # SMTP for the passphrase email; the password never lives here — it comes
+    # from the SMTP_PASSWORD environment variable at send time.
+    smtp_host: str = ""
+    smtp_port: int = 0
+    smtp_from: str = ""
+    smtp_user: str = ""
+    smtp_tls: str = "starttls"
 
 
 def load_settings(settings_file: Path) -> AppSettings:
@@ -22,6 +30,11 @@ def load_settings(settings_file: Path) -> AppSettings:
         return AppSettings(
             extracts_root=Path(data["extracts_root"]),
             concurrency_cap=int(data["concurrency_cap"]),
+            smtp_host=str(data.get("smtp_host", "")),
+            smtp_port=int(data.get("smtp_port", 0) or 0),
+            smtp_from=str(data.get("smtp_from", "")),
+            smtp_user=str(data.get("smtp_user", "")),
+            smtp_tls=str(data.get("smtp_tls", "starttls")),
         )
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return AppSettings(
@@ -37,6 +50,11 @@ def save_settings(settings_file: Path, s: AppSettings) -> None:
             {
                 "extracts_root": str(s.extracts_root),
                 "concurrency_cap": s.concurrency_cap,
+                "smtp_host": s.smtp_host,
+                "smtp_port": s.smtp_port,
+                "smtp_from": s.smtp_from,
+                "smtp_user": s.smtp_user,
+                "smtp_tls": s.smtp_tls,
             },
             indent=2,
         )
