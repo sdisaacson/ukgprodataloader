@@ -247,7 +247,8 @@ def test_per_date_rows_yield_in_date_order(monkeypatch):
 
     rows = list(m.pay_register())
     assert [r["payDate"] for r in rows] == dates
-    assert client.calls == dates
+    # request-start order is racy across pool threads; only coverage is pinned
+    assert sorted(client.calls) == sorted(dates)
 
 
 def test_one_date_failing_propagates(monkeypatch):
