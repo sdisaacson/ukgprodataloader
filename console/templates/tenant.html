@@ -26,7 +26,7 @@
   <form method="post" action="/tenants/{{ tenant.slug }}/run" id="run-form">
     <label>Start date <input type="date" name="start_date" value="{{ default_start }}"></label>
     <label>End date <input type="date" name="end_date" value="{{ default_end }}"></label>
-    <button type="submit">Run</button>
+    <button type="submit"{% if status.state == "running" %} disabled{% endif %}>Run</button>
   </form>
   {% if status.state == "running" %}
   <form method="post" action="/tenants/{{ tenant.slug }}/cancel" id="cancel-form">
@@ -35,6 +35,7 @@
   {% endif %}
 </div>
 
+{% if status.state != "running" %}
 <dialog id="run-confirm">
   <p>Pull data from <strong data-slot="start"></strong> to <strong data-slot="end"></strong>?</p>
   {% if status.state != "idle" %}
@@ -46,6 +47,7 @@
     <form method="dialog"><button class="secondary" type="submit" autofocus>Back</button></form>
   </menu>
 </dialog>
+{% endif %}
 
 {% if status.state == "running" %}
 <dialog id="cancel-confirm">

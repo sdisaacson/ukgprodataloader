@@ -304,6 +304,7 @@ def test_run_confirm_dialog_without_previous_run(client):
     page = client.get("/tenants/retail-department").text
     assert 'id="run-confirm"' in page
     assert 'id="run-form"' in page
+    assert '<button type="submit">Run</button>' in page  # Run enabled when idle
     assert "replaces all extracted tables" not in page  # never run: no loss warning
     assert 'id="cancel-confirm"' not in page
 
@@ -328,10 +329,9 @@ def test_running_page_shows_cancel_confirm_and_js_refresh(client, monkeypatch):
     assert r.status_code == 302
     page = client.get("/tenants/retail-department").text
     assert 'id="cancel-confirm"' in page
-    assert "Cancel the running extract" in page
-    assert "Retail Department" in page  # dialog names the tenant
-    assert "replaces all extracted tables" in page  # running run counts as "run before"…
-    assert "last finished" not in page  # …but nothing has finished, so no finished-clause
+    assert "Cancel the running extract for Retail Department" in page  # dialog names the tenant
+    assert 'id="run-confirm"' not in page  # unreachable mid-run: Run is disabled
+    assert '<button type="submit" disabled>Run</button>' in page
     assert 'id="refresh-while-running"' in page  # JS refresh, pauses for open dialogs
     assert 'http-equiv="refresh"' not in page
 
