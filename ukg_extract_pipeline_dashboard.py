@@ -633,8 +633,11 @@ def _per_pay_date(path: str):
     if dates is None:
         raise RuntimeError("run stage paygroup_payperiods first")
     client = _client()
-    for pay_date in dates:
-        yield from _fetch_all(client, path, {"payDate": pay_date, "per_Page": PER_PAGE})
+    rows_for = lambda pay_date: list(  # noqa: E731
+        _fetch_all(client, path, {"payDate": pay_date, "per_Page": PER_PAGE})
+    )
+    for item_rows in _map_concurrent(rows_for, dates):
+        yield from item_rows
 
 
 @dlt.resource(name="pay_register", write_disposition="replace")
@@ -681,8 +684,11 @@ def _per_employee(path: str, id_param: str):
         print(f"{path}: no in-range employees, writing empty output")
         return
     client = _client()
-    for employee_id in sorted(employee_ids):
-        yield from _fetch_all(client, path, {id_param: employee_id, "per_Page": PER_PAGE})
+    rows_for = lambda employee_id: list(  # noqa: E731
+        _fetch_all(client, path, {id_param: employee_id, "per_Page": PER_PAGE})
+    )
+    for item_rows in _map_concurrent(rows_for, sorted(employee_ids)):
+        yield from item_rows
 
 
 @dlt.resource(

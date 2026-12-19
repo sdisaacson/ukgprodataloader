@@ -205,3 +205,75 @@ def test_generator_close_cancels_queued_work():
     next(gen)
     gen.close()
     assert len(started) <= 4  # queued items were cancelled, not run
+
+
+def test_per_date_requests_overlap(monkeypatch):
+    """Two in-range dates must be in flight together (red on serial code)."""
+    import threading
+
+    import ukg_extract_pipeline_dashboard as m
+
+    barrier = threading.Barrier(2, timeout=5)
+
+    class _BlockingClient:
+        def paginate(self, path, params=None, paginator=None):
+            barrier.wait()  # releases only when two dates are in flight
+            yield [{"employeeId": "E1"}]
+
+    monkeypatch.setattr(m, "_client", lambda: _BlockingClient())
+    monkeypatch.setitem(
+        m._CACHE, "pay_dates",
+        ["2026-12-04T00:00:00.000Z", "2026-12-11T00:00:00.000Z"],
+    )
+    assert len(list(m.pay_register())) == 2
+
+
+def test_per_date_rows_yield_in_date_order(monkeypatch):
+    """Rows stream grouped by input date order, not completion order."""
+    import ukg_extract_pipeline_dashboard as m
+
+    class _PageClient:
+        def __init__(self):
+            self.calls = []
+
+        def paginate(self, path, params=None, paginator=None):
+            self.calls.append(params["payDate"])
+            yield [{"payDate": params["payDate"], "n": 1}]
+
+    client = _PageClient()
+    monkeypatch.setattr(m, "_client", lambda: client)
+    dates = ["2026-12-04T00:00:00.000Z", "2026-12-11T00:00:00.000Z"]
+    monkeypatch.setitem(m._CACHE, "pay_dates", dates)
+
+    rows = list(m.pay_register())
+    assert [r["payDate"] for r in rows] == dates
+    assert client.calls == dates
+
+
+def test_one_date_failing_propagates(monkeypatch):
+    """A failing date's error escapes the fan-out un-swallowed.
+
+    Targets `_per_pay_date` directly: dlt's resource wrapper re-raises
+    everything raised inside a resource as ResourceExtractionError, so
+    iterating pay_register() could never surface the bare RuntimeError
+    this pin asserts on.
+    """
+    import ukg_extract_pipeline_dashboard as m
+
+    class _BoomClient:
+        def paginate(self, path, params=None, paginator=None):
+            if params["payDate"].startswith("2026-12-11"):
+                raise RuntimeError("register 500")
+            yield [{"employeeId": "E1"}]
+
+    monkeypatch.setattr(m, "_client", lambda: _BoomClient())
+    monkeypatch.setitem(
+        m._CACHE, "pay_dates",
+        ["2026-12-04T00:00:00.000Z", "2026-12-11T00:00:00.000Z"],
+    )
+    try:
+        list(m._per_pay_date("payroll/v1/pay-register"))
+        raised = False
+    except RuntimeError as exc:
+        raised = "register 500" in str(exc)
+    assert raised
