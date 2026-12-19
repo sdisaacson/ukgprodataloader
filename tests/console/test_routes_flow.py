@@ -319,3 +319,18 @@ def test_run_confirm_dialog_warns_after_previous_run(client, tmp_path):
     assert "This tenant has run before" in page
     assert "last finished 2026-12-02" in page  # date part only, not full ISO stamp
     assert "replaces all extracted tables" in page
+
+
+def test_running_page_shows_cancel_confirm_and_js_refresh(client, monkeypatch):
+    create_retail(client)
+    monkeypatch.setenv("STUB_SLEEP", "30")
+    r = client.post("/tenants/retail-department/run", data={}, follow_redirects=False)
+    assert r.status_code == 302
+    page = client.get("/tenants/retail-department").text
+    assert 'id="cancel-confirm"' in page
+    assert "Cancel the running extract" in page
+    assert "Retail Department" in page  # dialog names the tenant
+    assert "replaces all extracted tables" in page  # running run counts as "run before"…
+    assert "last finished" not in page  # …but nothing has finished, so no finished-clause
+    assert 'id="refresh-while-running"' in page  # JS refresh, pauses for open dialogs
+    assert 'http-equiv="refresh"' not in page
