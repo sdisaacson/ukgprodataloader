@@ -56,7 +56,7 @@ from metrics_logger import record_pipeline_metrics, save_metrics_to_sqlite
 UKG_DATE_FMT = "%Y-%m-%dT%H:%M:%S.000Z"
 
 # rows requested per page on every UKG REST request (platform max is 1000)
-PER_PAGE = 1000
+PER_PAGE: int = 1000
 
 # in-range window + cross-stage lookups, populated by earlier stages in the
 # same process (load_all runs stages sequentially)
@@ -291,11 +291,14 @@ def _fetch_all(client: RESTClient, path: str, params: dict) -> Iterator[dict]:
 
 
 def _worker_count() -> int:
-    """Thread pool size from UKG_EXTRACT_WORKERS (default 8, minimum 1)."""
+    """Thread pool size from UKG_EXTRACT_WORKERS (default 8, min 1, max 50)."""
     try:
-        return max(1, int(os.environ.get("UKG_EXTRACT_WORKERS", "8")))
+        workers = max(1, int(os.environ.get("UKG_EXTRACT_WORKERS", "8")))
     except ValueError:
         return 8
+    # dlt's session HTTPAdapter sets pool_maxsize=50; past that, workers churn
+    # connections and put excess requests in flight (429-storm foot-gun)
+    return min(workers, 50)
 
 
 def _map_concurrent(
@@ -517,12 +520,12 @@ def _run_company_pay_statements(*, progress: bool = False) -> dict:
             client, start_s, end_s, table_dir, group_index, pay_group, progress
         )
 
-    summaries = list(
-        _map_concurrent(worker, list(enumerate(sorted(pay_groups), start=1)))
-    )
-
     pages_written = rows_written = bytes_written = 0
-    for summary in summaries:  # submission order == sorted-group order
+    # no list(): summaries are consumed as groups complete, so each done line
+    # streams immediately and a mid-stage failure leaves earlier lines printed
+    for summary in _map_concurrent(
+        worker, list(enumerate(sorted(pay_groups), start=1))
+    ):  # submission order == sorted-group order
         pages_written += summary["pages"]
         rows_written += summary["rows"]
         bytes_written += summary["bytes"]

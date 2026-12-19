@@ -152,6 +152,8 @@ def test_worker_count_reads_env(monkeypatch):
     assert m._worker_count() == 8
     monkeypatch.setenv("UKG_EXTRACT_WORKERS", "0")
     assert m._worker_count() == 1
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "1000")
+    assert m._worker_count() == 50
 
 
 def test_map_concurrent_yields_in_submission_order():

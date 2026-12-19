@@ -19,7 +19,7 @@ from dlt.sources.helpers.rest_client.paginators import HeaderLinkPaginator
 
 from ukg_extract_pipeline_dashboard import UKG_DATE_FMT, _in_range, _map_concurrent
 
-DEFAULT_PER_PAGE = 1000
+DEFAULT_PER_PAGE: int = 1000
 
 # the four per-employee stages (pipeline stage order); each reports a minimum
 EMPLOYEE_FILE_STAGES = (
