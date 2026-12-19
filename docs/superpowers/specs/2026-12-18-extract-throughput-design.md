@@ -106,15 +106,25 @@ Link-header math derive from that constant, so they stay consistent.
 - **Caches:** `_CACHE` population stays on the main thread after each stage's
   fetch loop, exactly as today.
 
-## Expected effect (to re-measure, not promise)
+## Expected effect (re-measured 2026-12-18, live canary on the tenant, window 2024-01-01→2026-12-31, UKG_EXTRACT_WORKERS=8)
 
-- Stage 1: ~7,700 → ~3,850 requests ≈ 147s → ~75–80s (still serial).
-- Stage 2 (trace shape): pages halved with ~8 groups in flight → ~23.6s → ~3–6s.
-- Employee stages in production (4 × N serial GETs) drop by ~workers×.
-- Trace-shape run overall: ~175s → ~85–90s; production runs with real employee
-  volume save proportionally more.
-- Estimates: per-group/per-date portions shrink similarly; the calendar-walk
-  portion does not (non-goal above).
+Measured vs the Task 2 serial baseline at 1000/page (same window, same day):
+
+| Stage | Serial | Concurrent (8) | Speedup |
+|---|---|---|---|
+| paygroup_payperiods (serial by design) | 6.5s | 8.4s | ~1x (run variance) |
+| company_pay_statements | 244.0s | 79.5s | 3.1x |
+| pay_register | 85.7s | 30.1s | 2.8x |
+| payroll_deductions_history | 216.3s | 90.2s | 2.4x |
+| employee_employment_details | 258.3s | 31.8s | 8.1x |
+| employee_job_history_details | 195.2s | 20.7s | 9.5x |
+| employee_compensation_details | 215.4s | 21.2s | 10.2x |
+| person_details | 205.9s | 21.3s | 9.6x |
+| **Whole run** | **~1,427s (23.8 min)** | **~303s (5.1 min)** | **4.7x** |
+
+Zero 429s and zero 5xx at 8 workers; every stage's row total exactly matched the
+serial baseline. Estimates' per-group/per-date portions shrink similarly (not
+separately measured); the calendar-walk portion does not (non-goal above).
 
 ## What is left to the builder
 
