@@ -263,6 +263,21 @@ def _client() -> RESTClient:
     # fires before raise_for_status, so failed statuses log too; assigned (not
     # appended) because each _client() call builds a fresh Session
     client.session.hooks["response"] = [_log_request_response]
+
+    # Session-level hooks do NOT fire for paginate()d requests: dlt attaches
+    # its own per-request response hook (raise-for-status), and requests'
+    # merge_hooks lets the request's hooks replace the session's. Wrap the
+    # send path so ours is injected into every request's hooks, PREPENDED so
+    # failed statuses still get their line before dlt's handler raises.
+    original_send = client._send_request
+
+    def _send_request_with_log(request, **kwargs):
+        hooks = request.hooks.setdefault("response", [])
+        if _log_request_response not in hooks:
+            hooks.insert(0, _log_request_response)
+        return original_send(request, **kwargs)
+
+    client._send_request = _send_request_with_log
     return client
 
 

@@ -1,6 +1,7 @@
 # tests/test_dashboard_standalone.py
 """ukg_extract_pipeline_dashboard must stand alone (no ukg_pipeline dependency)."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -115,6 +116,61 @@ def test_client_session_logs_every_request(monkeypatch):
     from ukg_extract_pipeline_dashboard import _log_request_response
 
     assert client.session.hooks["response"] == [_log_request_response]
+
+
+def test_paginate_logs_one_line_per_request(monkeypatch, capsys):
+    """Request-log lines must fire through dlt's paginate, not just direct calls.
+
+    dlt's paginate attaches its own per-request response hook, and requests'
+    merge_hooks lets request hooks REPLACE session hooks — so a session-level
+    hook alone is silently dropped for every paginated request. The client
+    must inject its hook per request, before dlt's raise-for-status handler.
+    """
+    from datetime import timedelta
+
+    import requests as rq
+
+    import ukg_extract_pipeline_dashboard as m
+
+    class _PaginatedAdapter(rq.adapters.BaseAdapter):
+        """Two pages via Link header, then stops."""
+
+        def __init__(self):
+            self.calls = 0
+
+        def send(self, request, **kwargs):
+            self.calls += 1
+            resp = rq.Response()
+            resp.status_code = 200
+            resp.request = request
+            resp.elapsed = timedelta(milliseconds=7)
+            resp.headers["Content-Type"] = "application/json"
+            if self.calls == 1:
+                resp.headers["Link"] = (
+                    '<https://tenant.example.ultipro.com/x?page=2>; rel="next"'
+                )
+            resp._content = b'[{"a": 1}]'
+            return resp
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("UKG_BASE_URL", "https://tenant.example.ultipro.com")
+    client = m._client()
+    adapter = _PaginatedAdapter()
+    client.session.mount("https://", adapter)
+
+    pages = list(client.paginate("x", params={"page": 1}, paginator=m.HeaderLinkPaginator()))
+
+    assert len(pages) == 2
+    assert adapter.calls == 2
+    # Session.send overwrites elapsed with measured wall time, so on a local
+    # fake adapter the ms value is ~0 — pin format and order, not the number
+    out = capsys.readouterr().out
+    assert re.fullmatch(
+        r"GET /x\?page=1 -> 200 \(\d+ms\)\nGET /x\?page=2 -> 200 \(\d+ms\)\n",
+        out,
+    )
 
 
 def test_fan_out_params_ask_for_per_page_1000(monkeypatch):
