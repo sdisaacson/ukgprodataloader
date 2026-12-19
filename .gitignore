@@ -223,3 +223,5 @@ datachecks/.~lock.*
 graphify-out/
 .envrc/
 docs/
+# console auth (never commit)
+console/.password
