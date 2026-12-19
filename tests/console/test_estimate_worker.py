@@ -1,6 +1,7 @@
 # tests/console/test_estimate_worker.py
 """Unit tests for the estimate worker's pagination math (no HTTP)."""
 import json
+import threading
 
 import pendulum
 
@@ -94,22 +95,27 @@ class FakeClient:
 
     def __init__(self):
         self.count = 0
+        self._lock = threading.Lock()
         self.link_pages = {}  # (path, tuple(sorted(params.items()))) -> [page, ...]
         self.post_fn = lambda group, page: []  # (pay_group, page) -> rows
         self.get_fn = lambda path, params: FakeResponse([])  # -> FakeResponse
 
+    def _bump(self):
+        with self._lock:
+            self.count += 1
+
     def paginate(self, path, params=None, paginator=None):
         key = (path, tuple(sorted((params or {}).items())))
-        for page in self.link_pages[key]:
-            self.count += 1  # per page, matching CountingClient's contract
+        for page in self.link_pages.get(key, []):  # absent key: no pages
+            self._bump()  # per page, matching CountingClient's contract
             yield page
 
     def post(self, path, json=None):
-        self.count += 1
+        self._bump()
         return FakeResponse(self.post_fn(json["payGroup"], json["page"]))
 
     def get(self, path, params=None):
-        self.count += 1
+        self._bump()
         return self.get_fn(path, params)
 
 
@@ -234,3 +240,50 @@ def test_main_writes_report_atomically(tmp_path, monkeypatch):
     report = json.loads((tmp_path / "estimate.json").read_text())
     assert report == {"api_requests": 5, "marker": True}
     assert not list(tmp_path.glob("estimate.json.tmp"))
+
+
+def test_statement_walks_overlap(monkeypatch):
+    """Two groups must be posted concurrently (red on serial code)."""
+    import threading
+
+    monkeypatch.setenv("UKG_EXTRACT_WORKERS", "2")
+    barrier = threading.Barrier(2, timeout=5)
+    c = FakeClient()
+    d = "2026-12-01T00:00:00.000Z"
+    c.link_pages[CAL_KEY] = [[{"payGroup": "ALPHA", "payDate": d},
+                              {"payGroup": "BETA", "payDate": d}]]
+
+    def post_fn(group, page):
+        if page == 1:
+            barrier.wait()  # releases only when both groups post at once
+            return [{"row": 1}]
+        return []
+
+    c.post_fn = post_fn
+    report = build_report(c, START, END)
+    assert sorted(g["pay_group"] for g in report["pay_statements"]["groups"]) == [
+        "ALPHA", "BETA"
+    ]
+
+
+def test_api_requests_exact_under_concurrency():
+    """Concurrent walks must not lose a single request count (hand-counted)."""
+    c = FakeClient()
+    d = "2026-12-01T00:00:00.000Z"
+    c.link_pages[CAL_KEY] = [[{"payGroup": "ALPHA", "payDate": d},
+                              {"payGroup": "BETA", "payDate": d}]]
+    c.post_fn = lambda g, p: ([{"row": i} for i in range(100)] if p == 1 else [])
+    c.link_pages[("payroll/v1/pay-register",
+                  (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [
+        [{"employeeId": "E1"}]]
+    c.get_fn = lambda path, params: FakeResponse([], links={})
+    # deductions: no rel=last -> one walked empty page
+    c.link_pages[("payroll/v1/payroll-deductions-history",
+                  (("page", 1), ("payDate", d), ("per_Page", 1000)))] = [[]]
+
+    report = build_report(c, START, END)
+
+    # 1 cal + 2 stmt posts (100 rows < page: search stops at memoized p1)
+    # + 1 register + 1 deduction GET + 1 deduction walk page
+    assert report["api_requests"] == 6
+    assert report["pay_statements"]["rows_total"] == 200

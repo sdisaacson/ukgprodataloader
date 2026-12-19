@@ -9,6 +9,7 @@ a run would actually request.
 import json
 import os
 import sys
+import threading
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 from dlt.common.pendulum import pendulum
 from dlt.sources.helpers.rest_client.paginators import HeaderLinkPaginator
 
-from ukg_extract_pipeline_dashboard import UKG_DATE_FMT, _in_range
+from ukg_extract_pipeline_dashboard import UKG_DATE_FMT, _in_range, _map_concurrent
 
 DEFAULT_PER_PAGE = 1000
 
@@ -86,23 +87,32 @@ def binary_search_last_page(
 
 
 class CountingClient:
-    """Wraps a dlt RESTClient, counting every API request it issues."""
+    """Wraps a dlt RESTClient, counting every API request it issues.
+
+    Walks run concurrently, so the counter is lock-guarded: `api_requests`
+    in the report is user-facing and must stay exact.
+    """
 
     def __init__(self, rest):
         self.rest = rest
         self.count = 0
+        self._lock = threading.Lock()
+
+    def _bump(self) -> None:
+        with self._lock:
+            self.count += 1
 
     def paginate(self, path, params=None, paginator=None):
         for page in self.rest.paginate(path, params=params, paginator=paginator):
-            self.count += 1
+            self._bump()
             yield page
 
     def get(self, path, params=None):
-        self.count += 1
+        self._bump()
         return self.rest.get(path, params=params)
 
     def post(self, path, json=None):
-        self.count += 1
+        self._bump()
         return self.rest.post(path, json=json)
 
 
@@ -160,10 +170,8 @@ def build_report(client, start, end) -> dict:
 
     # stage 2: pay statements per calendar group (the run fans out on ALL of
     # them; the body's dates do the filtering — empties land in empty_groups)
-    stmt_groups: list[dict] = []
-    stmt_empty: list[str] = []
-    stmt_total = 0
-    for pay_group in sorted_groups:
+    def stmt_worker(pay_group: str) -> dict | None:
+        """First POST + binary search for one group; None marks it empty."""
         body = {
             "startDate": start_s,
             "endDate": end_s,
@@ -174,14 +182,27 @@ def build_report(client, start, end) -> dict:
         }
         first = client.post("payroll/v1/companies/pay-statements", json=body).json()
         if not first:
-            stmt_empty.append(pay_group)
-            continue
+            return None
         pages, rows_last = binary_search_last_page(
             _statement_fetch(client, body, first)
         )
-        rows = total_from_last_page(rows_last, pages)
-        stmt_groups.append({"pay_group": pay_group, "rows": rows, "pages": pages})
-        stmt_total += rows
+        return {
+            "pay_group": pay_group,
+            "rows": total_from_last_page(rows_last, pages),
+            "pages": pages,
+        }
+
+    stmt_groups: list[dict] = []
+    stmt_empty: list[str] = []
+    stmt_total = 0
+    for pay_group, result in zip(
+        sorted_groups, _map_concurrent(stmt_worker, sorted_groups)
+    ):  # submission order == sorted_groups order
+        if result is None:
+            stmt_empty.append(pay_group)
+        else:
+            stmt_groups.append(result)
+            stmt_total += result["rows"]
     print(
         f"estimate: pay statements {len(stmt_groups)} groups with rows, "
         f"{len(stmt_empty)} empty, {stmt_total} rows total",
@@ -190,20 +211,29 @@ def build_report(client, start, end) -> dict:
 
     # stage 3: pay register walked fully (rows yield the unique employee set
     # that stages 6-9's minimum depends on), so its count is exact
-    employee_ids: set = set()
-    reg_rows = reg_pages = 0
-    for pay_date in sorted_dates:
+    def register_worker(pay_date: str) -> tuple[list, int, list]:
+        """Walk one pay date's register pages -> (pages, rows, employee_ids)."""
+        pages: list = []
+        rows = 0
+        eids: list = []
         for page in client.paginate(
             "payroll/v1/pay-register",
             params={"payDate": pay_date, "per_Page": DEFAULT_PER_PAGE, "page": 1},
             paginator=HeaderLinkPaginator(),
         ):
-            reg_pages += 1
-            reg_rows += len(page)
-            for row in page:
-                eid = row.get("employeeId")
-                if eid:
-                    employee_ids.add(eid)
+            pages.append(page)
+            rows += len(page)
+            eids.extend(
+                row.get("employeeId") for row in page if row.get("employeeId")
+            )
+        return pages, rows, eids
+
+    employee_ids: set = set()
+    reg_rows = reg_pages = 0
+    for pages, rows, eids in _map_concurrent(register_worker, sorted_dates):
+        reg_pages += len(pages)
+        reg_rows += rows
+        employee_ids.update(eids)
     print(
         f"estimate: pay register {reg_pages} pages, {reg_rows} rows, "
         f"{len(employee_ids)} unique employees",
@@ -212,25 +242,28 @@ def build_report(client, start, end) -> dict:
 
     # stage 4: deductions via Link-header math (page 1 -> rel="last" -> last
     # page); no rel="last" means an exact rel="next" walk
-    ded_rows = 0
-    for pay_date in sorted_dates:
+    def deductions_worker(pay_date: str) -> int:
+        """Row count for one pay date's deductions (header math or walk)."""
         params = {"payDate": pay_date, "per_Page": DEFAULT_PER_PAGE, "page": 1}
         resp = client.get("payroll/v1/payroll-deductions-history", params)
         last = last_page_from_links(resp.links)
         if last is None:
+            rows = 0
             for page in client.paginate(
                 "payroll/v1/payroll-deductions-history",
                 params=params,
                 paginator=HeaderLinkPaginator(),
             ):
-                ded_rows += len(page)
-        elif last == 1:
-            ded_rows += len(resp.json())
-        else:
-            last_resp = client.get(
-                "payroll/v1/payroll-deductions-history", {**params, "page": last}
-            )
-            ded_rows += total_from_last_page(len(last_resp.json()), last)
+                rows += len(page)
+            return rows
+        if last == 1:
+            return len(resp.json())
+        last_resp = client.get(
+            "payroll/v1/payroll-deductions-history", {**params, "page": last}
+        )
+        return total_from_last_page(len(last_resp.json()), last)
+
+    ded_rows = sum(_map_concurrent(deductions_worker, sorted_dates))
     print(f"estimate: payroll deductions {ded_rows} rows", flush=True)
 
     # stages 6-9: one GET per employee per endpoint in a real run, >= 1 row
