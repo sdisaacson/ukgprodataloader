@@ -80,10 +80,31 @@ def require_auth(request: Request) -> None:
     """
     if request.url.path in EXEMPT_PATHS:
         return
-    state = _authenticate(request)
+    try:
+        state = _authenticate(request)
+    except NotAuthenticated:
+        raise
+    except Exception:
+        # Misconfiguration or a Clerk/JWKS outage must land the operator on
+        # the sign-in page, never a 500 wall (fail closed, fail gently).
+        raise NotAuthenticated()
     if not state.is_signed_in:
         raise NotAuthenticated()
     request.state.user_id = (state.payload or {}).get("sub")
+
+
+def boot_check() -> str | None:
+    """Fail fast at startup: refuse to boot without CLERK_SECRET_KEY; return
+    a warning when the localhost authorized-parties default applies (tokens
+    minted for a real domain will be rejected — a /↔/login redirect loop)."""
+    clerk_config()  # raises RuntimeError when unconfigured
+    if os.environ.get("CLERK_AUTHORIZED_PARTIES", "").strip():
+        return None
+    return (
+        "CLERK_AUTHORIZED_PARTIES is unset: defaulting to the localhost "
+        "origins. Sign-ins from any other domain (e.g. a production host) "
+        "will be rejected in a redirect loop — set it to your app's origin."
+    )
 
 
 async def redirect_to_login(

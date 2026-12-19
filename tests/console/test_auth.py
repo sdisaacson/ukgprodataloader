@@ -110,3 +110,38 @@ def test_publishable_key_derives_frontend_url(monkeypatch):
     monkeypatch.setenv("CLERK_PUBLISHABLE_KEY", pk)
     assert auth.clerk_frontend_api() == fqdn
     assert auth.clerk_fqdn() == "example-foo.clerk.accounts.dev"
+
+
+def test_require_auth_fail_closed_on_verifier_errors(monkeypatch, clerk_env):
+    """A verifier blow-up (missing env, JWKS network failure) redirects to
+    sign-in instead of surfacing a 500."""
+    monkeypatch.setattr(auth, "_authenticate",
+                        lambda request: (_ for _ in ()).throw(RuntimeError("no CLERK_SECRET_KEY")))
+    with pytest.raises(auth.NotAuthenticated):
+        auth.require_auth(_request("/tenants"))
+    monkeypatch.setattr(auth, "_authenticate",
+                        lambda request: (_ for _ in ()).throw(OSError("jwks unreachable")))
+    with pytest.raises(auth.NotAuthenticated):
+        auth.require_auth(_request("/tenants"))
+
+
+def test_gate_wired_even_without_override(tmp_path):
+    """The design rests on the global dependency: an app WITHOUT the test
+    override must still send unauthenticated requests to /login."""
+    from console.app import create_app
+    app = create_app(tenants_root=tmp_path / "tenants",
+                     settings_file=tmp_path / "settings.json")
+    from fastapi.testclient import TestClient
+    c = TestClient(app)  # no dependency override here
+    r = c.get("/tenants/retail-department", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/login"
+
+
+def test_boot_check(monkeypatch, clerk_env):
+    assert auth.boot_check() is None  # fully configured: silent
+    monkeypatch.delenv("CLERK_AUTHORIZED_PARTIES", raising=False)
+    warning = auth.boot_check()
+    assert warning and "localhost" in warning  # production loop footgun warning
+    monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError):
+        auth.boot_check()

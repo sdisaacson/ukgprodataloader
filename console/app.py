@@ -8,6 +8,7 @@ an ASGI-level gate that verifies the same token (see _ClerkGate).
 
 from pathlib import Path
 
+import anyio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -32,7 +33,8 @@ class _ClerkGate:
             await self.inner(scope, receive, send)
             return
         try:
-            state = auth._authenticate(Request(scope))
+            # off the event loop: the JWKS fallback path performs network I/O
+            state = await anyio.to_thread.run_sync(auth._authenticate, Request(scope))
         except Exception:
             state = None  # unconfigured/misconfigured Clerk behaves as signed out
         if state is None or not state.is_signed_in:

@@ -17,7 +17,10 @@ The console authenticates through Clerk. Set these env vars before starting
     CLERK_PUBLISHABLE_KEY=pk_test_...   # ClerkJS sign-in + session refresh
     CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://127.0.0.1:8000
 
-Without `CLERK_SECRET_KEY` the auth gate refuses requests. Then:
+Without `CLERK_SECRET_KEY` the auth gate refuses requests, and the server
+refuses to boot. For any non-localhost origin, set
+`CLERK_AUTHORIZED_PARTIES=https://your.domain` — the localhost default
+rejects tokens minted elsewhere (you would loop between / and /login). Then:
 
 ```
 uv run python -m console        # serves 127.0.0.1:8000 (CONSOLE_HOST/CONSOLE_PORT override)

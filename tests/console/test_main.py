@@ -5,7 +5,8 @@ from console.__main__ import build_server
 
 def test_build_server(monkeypatch):
     """build_server() returns a uvicorn.Server on the pinned defaults; env overrides win."""
-    monkeypatch.setenv("CONSOLE_PASSWORD", "pw")  # create_app() needs a password
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_dummy")  # boot_check needs it
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "http://localhost:8000")  # silence the warning
     monkeypatch.delenv("CONSOLE_HOST", raising=False)
     monkeypatch.delenv("CONSOLE_PORT", raising=False)
     server = build_server()
