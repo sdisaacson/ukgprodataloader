@@ -3,11 +3,73 @@
 {% block head %}
 <style>
   details.files-collapse > summary { font-size: 0.9rem; margin-bottom: 0.5rem; }
+  .files-controls label.row-item { flex-direction: row; align-items: center; gap: 0.4rem; }
 </style>
 {% endblock %}
 {% block content %}
 <h1>{{ tenant.display_name }} <small>· extract files</small></h1>
 <p><a href="/tenants/{{ tenant.slug }}">← back to tenant</a> · <a href="/metrics?tenant={{ tenant.slug }}">Metrics</a></p>
+
+{% if passphrase %}
+<div class="card">
+  <p><strong>Passphrase for batch {{ compress.batch_id }}:</strong>
+    <code id="batch-passphrase">{{ passphrase }}</code></p>
+  <p><small>Hand this to the archive recipient over a different channel than the files
+    themselves. It is not stored on the server — this panel disappears when the next batch
+    starts or the server restarts, so copy it now.</small></p>
+  {% if compress.emailed %}<p><small>Emailed to {{ contact_email }}.</small></p>{% endif %}
+  {% if compress.email_error %}<p class="error"><small>Email failed: {{ compress.email_error }} —
+    the passphrase above is still valid.</small></p>{% endif %}
+</div>
+{% endif %}
+
+{% if compress.state == "running" %}
+<div class="card">
+  <p><span class="chip running">compressing</span> <small>batch {{ compress.batch_id }} ·
+    {{ compress.tables|join(", ") }}</small></p>
+</div>
+{% endif %}
+{% if compress.state == "failed" %}
+<p class="error">Last compress batch failed{% if compress.reason %} ({{ compress.reason }}){% endif %}.</p>
+{% endif %}
+
+<h2>Compress and encrypt</h2>
+<div class="card">
+  <form method="post" action="/tenants/{{ tenant.slug }}/compress" id="compress-form">
+    <div class="row files-controls">
+      <label class="row-item"><input type="checkbox" id="compress-all"> Compress All</label>
+      {% for table, entries in files|groupby('table') %}
+      <label class="row-item"><input type="checkbox" name="tables" value="{{ table }}" class="table-check">
+        {{ table }} <small>({{ entries|length }})</small></label>
+      {% endfor %}
+    </div>
+    <button type="submit">Compress and Encrypt</button>
+  </form>
+  <form method="post" action="/tenants/{{ tenant.slug }}/compressed/delete" id="delete-compressed-form">
+    <button type="submit" class="secondary">Delete compressed files</button>
+  </form>
+  <p><small>Encryption replaces the originals: each selected table becomes one AES-256
+    encrypted .zip, and the plaintext extract files are deleted after verification.</small></p>
+</div>
+
+<dialog id="compress-confirm">
+  <p>Create encrypted archives for <strong id="compress-count"></strong>?
+    The original extract files are <strong>deleted</strong> after encryption.</p>
+  <p>One passphrase will be generated and shown once
+    {%- if contact_email %} (and emailed to {{ contact_email }}){% endif %}.</p>
+  <menu>
+    <button id="compress-confirm-go" type="button">Compress and Encrypt</button>
+    <form method="dialog"><button class="secondary" type="submit" autofocus>Back</button></form>
+  </menu>
+</dialog>
+
+<dialog id="delete-compressed-confirm">
+  <p>Delete every encrypted archive for {{ tenant.display_name }}? This cannot be undone.</p>
+  <menu>
+    <button id="delete-compressed-go" type="button">Delete them</button>
+    <form method="dialog"><button class="secondary" type="submit" autofocus>Keep them</button></form>
+  </menu>
+</dialog>
 
 {% if not files %}
 <p>No completed extracts yet. Run the pipeline first.</p>
@@ -37,4 +99,67 @@
 {{ file_table(entries, tenant.slug) }}
 {% endif %}
 {% endfor %}
+
+{% if batches %}
+<h2>Encrypted archives</h2>
+{% for b in batches %}
+<div class="card">
+  <p><strong>Batch {{ b.batch_id }}</strong>
+    {% if b.created_at %}<small>· {{ b.created_at }}</small>{% endif %}</p>
+  <table class="files">
+    <tr><th>archive</th><th>size</th><th></th></tr>
+    {% for a in b.archives %}
+    <tr>
+      <td>{{ a.name }}</td>
+      <td title="{{ a.bytes }} bytes">{{ a.bytes|filesize }}</td>
+      <td><a href="/tenants/{{ tenant.slug }}/files/download?batch={{ b.batch_id | urlencode }}&name={{ a.name | urlencode }}">download</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endfor %}
+{% endif %}
+
+<script>
+  const compressForm = document.getElementById("compress-form");
+  const compressDialog = document.getElementById("compress-confirm");
+  const compressAll = document.getElementById("compress-all");
+  const tableChecks = () => [...document.querySelectorAll(".table-check")];
+  if (compressAll) {
+    compressAll.addEventListener("change", () => {
+      tableChecks().forEach((c) => { c.checked = compressAll.checked; });
+    });
+  }
+  if (compressDialog) {
+    compressForm.addEventListener("submit", (event) => {
+      if (compressDialog.open) return;
+      event.preventDefault();
+      const selected = tableChecks().filter((c) => c.checked).map((c) => c.value);
+      if (!selected.length) return; // nothing selected: let the server error page explain
+      document.getElementById("compress-count").textContent =
+        `${selected.length} table${selected.length === 1 ? "" : "s"} (${selected.join(", ")})`;
+      compressDialog.showModal();
+    });
+    document.getElementById("compress-confirm-go").addEventListener("click", () => compressForm.submit());
+  }
+  const deleteForm = document.getElementById("delete-compressed-form");
+  const deleteDialog = document.getElementById("delete-compressed-confirm");
+  if (deleteDialog) {
+    deleteForm.addEventListener("submit", (event) => {
+      if (deleteDialog.open) return;
+      event.preventDefault();
+      deleteDialog.showModal();
+    });
+    document.getElementById("delete-compressed-go").addEventListener("click", () => deleteForm.submit());
+  }
+</script>
+
+{% if compress.state == "running" %}
+<script id="refresh-while-compressing">
+  setInterval(() => {
+    if (document.querySelector("dialog[open]")) return;  // never reload under an open dialog
+    location.reload();
+  }, 5000);
+</script>
+{% endif %}
 {% endblock %}

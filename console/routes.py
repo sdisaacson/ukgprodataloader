@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import shutil
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,7 +14,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from console import appsettings, config, extractfiles, registry, runner, secretsio
+from console import appsettings, compress, config, extractfiles, registry, runner, secretsio
 
 router = APIRouter()
 
@@ -224,13 +225,87 @@ def tenant_cancel(request: Request, slug: str):
 @router.get("/tenants/{slug}/files")
 def tenant_files(request: Request, slug: str):
     tenant = _tenant_or_404(request, slug)
-    extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
+    settings = appsettings.load_settings(_settings_file(request))
+    extracts_root = settings.extracts_root
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    status = compress.effective_status(registry.tenant_dir(_tenants_root(request), slug))
+    enc_root = compress.encrypted_root(extracts_root, slug)
+    batches = []
+    if enc_root.is_dir():
+        for batch_dir in sorted((d for d in enc_root.iterdir() if d.is_dir()), reverse=True):
+            archives = [
+                {"name": f.name, "bytes": f.stat().st_size}
+                for f in sorted(batch_dir.iterdir(), key=lambda e: e.name)
+                if f.is_file() and f.suffix == ".zip"
+            ]
+            manifest = compress.read_manifest(batch_dir) or {}
+            batches.append({
+                "batch_id": batch_dir.name,
+                "created_at": manifest.get("created_at", ""),
+                "archives": archives,
+            })
+    passphrase = compress.RESULTS.get(status.batch_id) if status.batch_id else None
     return _templates(request).TemplateResponse(
         request,
         "files.html",
-        {"tenant": tenant, "files": extractfiles.discover_files(tables_dir)},
+        {
+            "tenant": tenant,
+            "files": extractfiles.discover_files(tables_dir),
+            "compress": status,
+            "batches": batches,
+            "passphrase": passphrase,
+            "smtp_ready": bool(settings.smtp_host and settings.smtp_port and settings.smtp_from),
+            "contact_email": tenant.contact_email,
+        },
     )
+
+
+@router.post("/tenants/{slug}/compress")
+def tenant_compress(
+    request: Request,
+    slug: str,
+    tables: list[str] = Form(default=[]),
+):
+    tenant = _tenant_or_404(request, slug)
+    settings = appsettings.load_settings(_settings_file(request))
+    try:
+        compress.start_compress(
+            tenants_root=_tenants_root(request),
+            slug=slug,
+            extracts_root=settings.extracts_root,
+            tables=tables,
+            settings_loader=lambda: appsettings.load_settings(_settings_file(request)),
+            contact_loader=lambda: tenant.contact_email,
+        )
+    except compress.CompressError as e:
+        return _redirect(f"/tenants/{slug}/files", e.reason)
+    return _redirect(f"/tenants/{slug}/files")
+
+
+@router.post("/tenants/{slug}/compressed/delete")
+def tenant_compressed_delete(request: Request, slug: str):
+    _tenant_or_404(request, slug)
+    settings = appsettings.load_settings(_settings_file(request))
+    status = compress.effective_status(registry.tenant_dir(_tenants_root(request), slug))
+    if status.state == "running":
+        return _redirect(f"/tenants/{slug}/files", "compress-active")
+    shutil.rmtree(compress.encrypted_root(settings.extracts_root, slug), ignore_errors=True)
+    return _redirect(f"/tenants/{slug}/files")
+
+
+@router.get("/tenants/{slug}/files/download")
+def tenant_file_download(
+    request: Request,
+    slug: str,
+    batch: str = Query(default=""),
+    name: str = Query(default=""),
+):
+    _tenant_or_404(request, slug)
+    extracts_root = appsettings.load_settings(_settings_file(request)).extracts_root
+    path = compress.resolve_archive(compress.encrypted_root(extracts_root, slug), batch, name)
+    if path is None:
+        raise HTTPException(status_code=404)
+    return FileResponse(path, filename=name)
 
 
 @router.get("/tenants/{slug}/files/view")

@@ -43,9 +43,14 @@ Last verified against `main` 2026-12-18.
 | POST | `/tenants/{slug}/settings` | yes | update display name / base URL / credentials |
 | POST | `/tenants/{slug}/run` | yes | start a pipeline run |
 | POST | `/tenants/{slug}/cancel` | yes | cancel a running pipeline |
-| POST | `/tenants/{slug}/estimate` | yes | start a read-only row estimate (UKG API walk) |
-| GET | `/tenants/{slug}/estimate` | yes | row-estimate report page (auto-refreshes while estimating) |
+| POST | `/tenants/{slug}/compress` | yes | start a compress & encrypt batch (AES-256 zips; originals deleted after verify) |
+| POST | `/tenants/{slug}/compressed/delete` | yes | delete all encrypted archive batches |
+| GET | `/tenants/{slug}/files/download` | yes | one encrypted archive (`?batch=`, `?name=`), attachment |
 | GET / POST | `/settings` | yes | app settings: extracts root + concurrency cap |
+
+> The row-estimate endpoints (`POST`/`GET /tenants/{slug}/estimate`) were removed from the
+> console; the modules behind them (`console/estimate.py`, `console/estimate_worker.py`)
+> remain in the repo but have no web surface.
 
 ## Conventions
 
@@ -132,6 +137,17 @@ request order); dlt metadata dirs (`_dlt_*`, `init`) are never listed or served.
 `?file=` id resolves strictly inside the tenant's extract dir — anything else is `404`.
 Unknown slug → `404` before the filesystem is touched.
 
+### `POST /tenants/{slug}/compress`
+
+Form field `tables` (repeatable): table names from the files page checkboxes. One batch = one
+UTC-timestamped directory `encrypted/<batch>/` under the tenant extracts root, one AES-256
+`<table>.zip` per table (all `company_pay_statements` `.jsonl` parts together), a `batch.json`
+manifest, and one passphrase — `secrets.token_urlsafe(24)`, emailed to the tenant contact when
+SMTP is configured and shown once in the files-page panel. The passphrase is never persisted
+server-side. Each table's plaintext originals are deleted only after its archive re-opens and
+verifies. Refusals (`?error=`): `no-tables`, `no-files`, `compress-active` (double start),
+`run-active` (mirror guard: `POST /run` refuses with `compress-active` while a batch runs).
+
 ## Run lifecycle guarantees
 
 - **State machine** (in `run.status` per tenant): `idle → running → done | failed | cancelled`.
@@ -146,49 +162,6 @@ Unknown slug → `404` before the filesystem is touched.
   `N stages done · last: <stage> at <time>` from the tenant's metrics DB — frozen after the run
   ends, absent without error if the DB doesn't exist. The full log stays on disk at
   `console/tenants/<slug>/run.log` (deliberately not rendered).
-
-### `POST /tenants/{slug}/estimate`
-
-Form fields: `start_date`, `end_date` (identical semantics to `/run`: both → env in UKG
-format; neither → last 30 UTC days; exactly one → ignored).
-
-- Success → `302 /tenants/{slug}/estimate` — the report page, which shows `estimating` and
-  meta-refreshes every 5 s until the worker finishes.
-- Errors → `302` with `?error=` one of: `already-estimating` (double-start is prevented
-  atomically), `run-active` (the tenant's run must finish first — an estimate and a run never
-  hit the API together), `invalid dates` (malformed pair, validated before any state changes).
-  The mirror rule: `POST /tenants/{slug}/run` while an estimate is live → `?error=estimate-active`.
-
-Side effects: truncates `estimate.log`; writes `estimate.status` (`estimating`, pid,
-started-at); spawns `.venv/bin/python -m console.estimate_worker` as a detached process group
-with `DLT_HOME` pointed at the tenant dir. The worker is read-only — it requests the UKG API
-and writes only the estimate files (below); it never touches extract files or `config.toml`.
-
-### `GET /tenants/{slug}/estimate`
-
-The row-estimate report: expected row counts per extract file in pipeline stage order, each
-with its basis (full calendar pull; per-group pay-statement binary search of the last
-non-empty page; exact pay-register walk; Link-header deduction totals; minimum-per-unique-
-employee for the four employee files), plus the range, the number of API requests the estimate
-used, and when it was generated. While the worker runs, the page meta-refreshes every 5 s;
-with no report yet it renders a "No estimate yet" note. The last report stays viewable from
-`estimate.json` in the tenant dir until the next estimate replaces it. Unknown slug → `404`
-before the filesystem is touched.
-
-## Estimate lifecycle guarantees
-
-- **State machine** (in `estimate.status` per tenant): `idle → estimating → done | failed`.
-  `done` ⇔ exit code 0; `failed` carries the non-zero exit code, or `reason: "app-restarted"`
-  / `"spawn-failed"`. There is no `cancelled` state — estimates are not cancellable (v1).
-- **Mutual exclusion.** An estimate refuses (`run-active`) while that tenant's run is live,
-  and a run refuses (`estimate-active`) while an estimate is live. Estimates do not count
-  against the cross-tenant concurrency cap.
-- **Restart safety.** Same ruling as runs: a dead-pid `estimating` status finalizes as
-  `failed` with `reason: "app-restarted"` on the next status read, so the report page can
-  never spin forever.
-- **Artifacts.** `estimate.json` (the last report, atomically replaced), `estimate.log`
-  (worker stdout — one stage line per stage plus a summary), and `estimate.status` — all in
-  the tenant dir.
 
 ## Runnable examples
 
