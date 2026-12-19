@@ -13,7 +13,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from console import appsettings, config, estimate, extractfiles, registry, runner, secretsio
+from console import appsettings, config, extractfiles, registry, runner, secretsio
 
 router = APIRouter()
 
@@ -201,46 +201,6 @@ def tenant_run(
     except ValueError:  # malformed start/end date; start_run validates before any state change
         return _redirect(f"/tenants/{slug}", "invalid dates")
     return _redirect(f"/tenants/{slug}")
-
-
-@router.post("/tenants/{slug}/estimate")
-def tenant_estimate(
-    request: Request,
-    slug: str,
-    start_date: str = Form(default=""),
-    end_date: str = Form(default=""),
-):
-    _tenant_or_404(request, slug)  # guard before start_estimate (orphan-dir ruling)
-    try:
-        estimate.start_estimate(
-            tenants_root=_tenants_root(request),
-            slug=slug,
-            repo_root=config.REPO_ROOT,  # absolute: the child resolves paths against it
-            venv_python=config.VENV_PYTHON,
-            start_date=start_date or None,
-            end_date=end_date or None,
-        )
-    except estimate.EstError as e:
-        return _redirect(f"/tenants/{slug}", e.reason)
-    except ValueError:  # malformed start/end date; start_estimate validates before any state change
-        return _redirect(f"/tenants/{slug}", "invalid dates")
-    return _redirect(f"/tenants/{slug}/estimate")
-
-
-@router.get("/tenants/{slug}/estimate")
-def tenant_estimate_page(request: Request, slug: str, error: str = ""):
-    tenant = _tenant_or_404(request, slug)
-    tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
-    return _templates(request).TemplateResponse(
-        request,
-        "estimate.html",
-        {
-            "tenant": tenant,
-            "error": error,
-            "status": estimate.effective_status(tenant_dir),
-            "report": estimate.read_report(tenant_dir),
-        },
-    )
 
 
 @router.post("/tenants/{slug}/cancel")
