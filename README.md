@@ -9,25 +9,30 @@ under the tenant's extracts folder.
 
 ## Quick start
 
-The console authenticates through Clerk. Set these env vars before starting
-(dev keys from your Clerk application's API keys page):
+The console is two pieces: a **JSON backend** (`console/`, FastAPI) and a
+**React SPA** (`frontend/`, Vite). Both authenticate through Clerk. Set these
+env vars before starting (dev keys from your Clerk application's API keys
+page):
 
     CLERK_SECRET_KEY=sk_test_...        # backend session verification
     CLERK_JWT_KEY=-----BEGIN PUBLIC KEY...  # networkless JWT verification (PEM)
     CLERK_PUBLISHABLE_KEY=pk_test_...   # ClerkJS sign-in + session refresh
-    CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://127.0.0.1:8000
+    CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://localhost:5173,http://127.0.0.1:8000
 
 Without `CLERK_SECRET_KEY` the auth gate refuses requests, and the server
 refuses to boot. For any non-localhost origin, set
 `CLERK_AUTHORIZED_PARTIES=https://your.domain` — the localhost default
-rejects tokens minted elsewhere (you would loop between / and /login). Then:
+rejects tokens minted elsewhere (sign-in would fail in a loop). Then:
 
 ```
-uv run python -m console        # serves 127.0.0.1:8000 (CONSOLE_HOST/CONSOLE_PORT override)
+uv run python -m console                 # API on 127.0.0.1:8000 (CONSOLE_HOST/CONSOLE_PORT override)
+cd frontend && npm install && npm run dev  # SPA on 127.0.0.1:5173, proxies /api, /metrics, /files-static
 ```
 
-and log in at `http://127.0.0.1:8000/`. Every page except `/healthz` and
-`/login` requires the session.
+Sign in through the SPA at `http://127.0.0.1:5173/`. Everything except
+`GET /healthz` requires a verified Clerk session; unauthenticated requests
+get `401 {"error": "unauthorized"}`. `npm run build` produces `frontend/dist`
+for static hosting.
 
 ## Tenants
 
@@ -57,8 +62,8 @@ A run launches the pipeline in the background — with concurrent fan-outs a
 full three-year-window run lands in about five minutes (it was ~45+; shorter
 windows are faster) — with the tenant's `.dlt` as its `DLT_HOME`. The run
 form takes an optional date range (defaults to the last 30 UTC days); the
-tenant page shows live status and per-stage milestones while it runs, each
-stage's outcome one click away.
+tenant page polls live status and per-stage milestones while a run is
+active, each stage's outcome one click away.
 
 - **Cancel** sends SIGTERM to the run's process group and escalates to SIGKILL
   after a 10-second grace period.
@@ -74,7 +79,8 @@ stage's outcome one click away.
 The files page lists a tenant's completed extracts: one CSV per table, plus
 `company_pay_statements` as one JSONL file per API page. The data endpoint
 serves them as Arrow, and each file opens in a Perspective datagrid viewer
-that deliberately bends over backwards for the DBAs' display contract:
+(SPA page, self-hosted Perspective assets) that deliberately bends over
+backwards for the DBAs' display contract:
 
 - CSV values display **exactly as written** — every CSV column is loaded as a
   string, so `"4500.00"` never loses its trailing zeros to type inference.
@@ -95,6 +101,8 @@ Extracts land at `<extracts_root>/<slug>/data_extracts/ukg_extracts/`.
 
 ## Development
 
-Run the test suite with `uv run pytest tests/`. The console has its own
+Run the test suite with `uv run pytest tests/`. The console API has its own
 suite under `tests/console/` (auth, tenants, runs with a stub pipeline, the
-files endpoints), and the pipeline's tests live alongside it at the top level.
+files endpoints), the pipeline's tests live alongside it at the top level,
+and the SPA builds with `cd frontend && npm run build`. The HTTP contract is
+documented in `docs/console-api.md`.

@@ -2,15 +2,35 @@
 session (console/auth.py); errors are JSON `{"error": "<reason>"}` with 4xx
 status — the frontend's apiFetch renders the reason inline."""
 
+import itertools
+import json
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+import pyarrow as pa
+import pyarrow.csv  # noqa: F401 — binds pa.csv
+import pyarrow.json  # noqa: F401 — binds pa.json
+import pyarrow.ipc
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from console import appsettings, auth, compress, config, extractfiles, registry, runner, secretsio
-from console.routes import _set_display_name, _settings_file, _tenants_root
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
+
+
+def _tenants_root(request: Request) -> Path:
+    return request.app.state.tenants_root
+
+
+def _settings_file(request: Request) -> Path:
+    return request.app.state.settings_file
+
+
+def _set_display_name(tenant_dir: Path, display_name: str) -> None:
+    f = tenant_dir / registry.TENANT_FILE
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["display_name"] = display_name
+    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def _status_payload(status) -> dict:
@@ -110,6 +130,8 @@ def tenant_run(request: Request, slug: str, body: RunRequest = RunRequest()):
     except runner.RunError as e:
         code = 422 if e.reason in ("no-tables", "no-files") else 409
         raise HTTPException(status_code=code, detail={"error": e.reason})
+    except ValueError:  # malformed start/end date; start_run validates before any state change
+        raise HTTPException(status_code=422, detail={"error": "invalid dates"}) from None
     return {"state": running.state}
 
 
@@ -158,7 +180,127 @@ def tenant_settings_update(request: Request, slug: str, body: TenantSettingsRequ
 from fastapi.responses import FileResponse, Response  # noqa: E402
 from fastapi import Query  # noqa: E402
 
-from console.routes import _numeric_columns_config  # moved into api.py in Task 9
+
+_NUMERIC_SAMPLE_ROWS = 1000
+
+# light blue for numeric columns in the file viewer
+_NUM_TINT = "#60a5fa"
+
+
+def _numeric_columns_config(path: Path) -> dict[str, dict[str, str]]:
+    """`columns_config` for the viewer's restore(): light-blue text per numeric
+    column. The fg_color grammar follows the engine type of the column:
+    `.jsonl` columns keep real numeric types and take sign-split gradient
+    stops (first negative, last positive — equal stops make every value read
+    the same light blue), while `.csv` columns ship as strings and take a
+    single hex color.
+    """
+    names = _numeric_jsonl_columns(path) if path.suffix == ".jsonl" else _numeric_csv_columns(path)
+    if path.suffix == ".jsonl":
+        fg_color = f"linear-gradient(to right, {_NUM_TINT} 0%, {_NUM_TINT} 100%)"
+    else:
+        fg_color = _NUM_TINT
+    return {name: {"fg_mode": "color", "fg_color": fg_color} for name in names}
+
+
+def _floatish(value: str) -> bool:
+    """True when a cell reads as a plain number; thousands commas allowed."""
+    v = value.strip()
+    if not v:
+        return False
+    for candidate in (v, v.replace(",", "")):
+        if candidate.lower().lstrip("-+").rstrip(".") in {"nan", "inf", "infinity"}:
+            continue
+        try:
+            float(candidate)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _numeric_csv_columns(path: Path) -> list[str]:
+    """Column names whose sampled values all parse as numbers.
+
+    Extract CSVs are served as all-string columns (values must display exactly
+    as written), so the viewer cannot tell numeric columns from their Arrow
+    type; this content check is what lets the page tint them.
+    """
+    import csv as _csv
+
+    numeric: dict[int, bool] = {}
+    seen: dict[int, bool] = {}
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            reader = _csv.reader(fh)
+            try:
+                header = next(reader)
+            except StopIteration:
+                return []
+            for row in itertools.islice(reader, _NUMERIC_SAMPLE_ROWS):
+                for i, cell in enumerate(row[: len(header)]):
+                    if not cell.strip():
+                        continue
+                    seen[i] = True
+                    if not _floatish(cell):
+                        numeric[i] = False
+                    elif i not in numeric:
+                        numeric[i] = True
+    except (OSError, UnicodeDecodeError, _csv.Error):
+        return []
+    return [header[i] for i in range(len(header)) if numeric.get(i) and seen.get(i)]
+
+
+def _numeric_jsonl_columns(path: Path) -> list[str]:
+    """Column names whose sampled values are all JSON numbers (bools excluded)."""
+    is_num: dict[str, bool] = {}
+    seen: dict[str, bool] = {}
+    try:
+        with path.open(encoding="utf-8") as fh:
+            lines = (ln for ln in fh if ln.strip())
+            for line in itertools.islice(lines, _NUMERIC_SAMPLE_ROWS):
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                for key, value in row.items():
+                    if value is None:
+                        continue
+                    seen[key] = True
+                    if not isinstance(value, (int, float)) or isinstance(value, bool):
+                        is_num[key] = False
+                    elif key not in is_num:
+                        is_num[key] = True
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [k for k, n in is_num.items() if n and seen.get(k)]
+
+
+def _stringify_nested(table: pa.Table) -> pa.Table:
+    """Replace list/struct/map columns with their JSON text.
+
+    Perspective's engine aborts on ragged list columns (e.g. a row whose
+    deductions array holds 5 entries next to earnings holding 3); nested
+    values ship as readable JSON strings instead, top-level columns as-is.
+    """
+    import json as _json
+
+    for i, field in enumerate(table.schema):
+        t = field.type
+        if (
+            pa.types.is_list(t)
+            or pa.types.is_large_list(t)
+            or pa.types.is_struct(t)
+            or pa.types.is_map(t)
+        ):
+            col = table.column(i)
+            as_str = pa.array(
+                [None if v is None else _json.dumps(v, default=str) for v in col.to_pylist()]
+            )
+            table = table.set_column(i, field.with_type(pa.string()), as_str)
+    return table
 
 
 def _extracts_root(request: Request):
@@ -273,10 +415,26 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
     path = extractfiles.resolve_extract_file(tables_dir, file)
     if path is None:
         raise HTTPException(status_code=404, detail={"error": f"unknown extract file: {file}"})
-    from console.routes import tenant_file_data as _legacy_data  # reuse the Arrow builder
-    response = _legacy_data(request, slug, file=file)
+    try:
+        if path.suffix == ".jsonl":
+            table = _stringify_nested(pa.json.read_json(path))
+        else:
+            # The DBAs' contract: values display exactly as written. Read every
+            # CSV column as a string so inference can't rewrite "4500.00" to 4500.
+            schema = pa.csv.read_csv(path).schema
+            convert = pa.csv.ConvertOptions(column_types={f.name: pa.string() for f in schema})
+            table = pa.csv.read_csv(path, convert_options=convert)
+    except (pa.ArrowInvalid, pa.ArrowIOError, OSError) as exc:
+        # partially-written or corrupt files are reachable from the listing;
+        # a parse failure is a client-visible 4xx, never a 500
+        raise HTTPException(
+            status_code=400, detail={"error": f"cannot parse {file}: {str(exc)[:200]}"}
+        ) from None
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
     return Response(
-        content=response.body if hasattr(response, "body") else b"",
+        content=sink.getvalue().to_pybytes(),
         media_type="application/vnd.apache.arrow.file",
     )
 

@@ -2,7 +2,6 @@
 """The Clerk auth gate: config resolution, verification behavior, exemptions."""
 
 import types
-from pathlib import Path
 
 import pytest
 from starlette.requests import Request as StarletteRequest
@@ -71,6 +70,7 @@ def test_require_auth_signed_out_raises(monkeypatch, clerk_env):
 
 
 def test_require_auth_exempt_paths_skip_verification(monkeypatch):
+    """Only /healthz is auth-exempt after the cutover; /login no longer exists."""
     called = False
 
     def probe(request):
@@ -79,8 +79,16 @@ def test_require_auth_exempt_paths_skip_verification(monkeypatch):
 
     monkeypatch.setattr(auth, "_authenticate", probe)
     auth.require_auth(_request("/healthz"))
-    auth.require_auth(_request("/login"))
     assert called is False
+    assert auth.EXEMPT_PATHS == frozenset({"/healthz"})
+
+
+def test_require_auth_login_is_not_exempt(monkeypatch, clerk_env):
+    """A signed-out request to the retired /login path is no longer waved
+    through: it verifies like everything else (and 401s via the handler)."""
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _signed_out())
+    with pytest.raises(auth.NotAuthenticated):
+        auth.require_auth(_request("/login"))
 
 
 def test_authenticate_passes_request_with_config(monkeypatch, clerk_env):
@@ -126,15 +134,18 @@ def test_require_auth_fail_closed_on_verifier_errors(monkeypatch, clerk_env):
 
 
 def test_gate_wired_even_without_override(tmp_path):
-    """The design rests on the global dependency: an app WITHOUT the test
-    override must still send unauthenticated requests to /login."""
+    """The design rests on the api router's dependency and the ASGI gate: an
+    app WITHOUT the test override must answer unauthenticated /api and
+    /metrics requests with 401 JSON (no redirects, no login page)."""
     from console.app import create_app
     app = create_app(tenants_root=tmp_path / "tenants",
                      settings_file=tmp_path / "settings.json")
     from fastapi.testclient import TestClient
     c = TestClient(app)  # no dependency override here
-    r = c.get("/tenants/retail-department", follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"] == "/login"
+    r = c.get("/api/tenants")
+    assert r.status_code == 401 and r.json() == {"error": "unauthorized"}
+    r = c.get("/metrics")  # follows the mount's 307 to /metrics/
+    assert r.status_code == 401 and r.json() == {"error": "unauthorized"}
 
 
 def test_boot_check(monkeypatch, clerk_env):

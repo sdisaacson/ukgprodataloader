@@ -1,21 +1,21 @@
 """FastAPI app factory for the UKG extracts console.
 
-Authentication is Clerk: a global dependency verifies the Clerk session on
-every route (console/auth.py), and unauthenticated requests redirect to
-/login, which renders ClerkJS sign-in. The marimo metrics mount sits behind
-an ASGI-level gate that verifies the same token (see _ClerkGate).
+The console is a JSON API (`/api`, console/api.py) consumed by the React SPA
+in frontend/; there are no server-rendered pages. Authentication is Clerk:
+the api router verifies the Clerk session on every route (console/auth.py)
+and unauthenticated requests get 401 JSON. The marimo metrics mount sits
+behind an ASGI-level gate that verifies the same token (see _ClerkGate).
 """
 
 from pathlib import Path
 
 import anyio
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.templating import Jinja2Templates
 
-from console import api, auth, config, extractfiles, routes
+from console import api, auth, config
 
 
 class _ClerkGate:
@@ -43,7 +43,9 @@ class _ClerkGate:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
             else:
-                await RedirectResponse("/login", status_code=302)(scope, receive, send)
+                await JSONResponse(
+                    status_code=401, content={"error": "unauthorized"}
+                )(scope, receive, send)
             return
         await self.inner(scope, receive, send)
 
@@ -53,16 +55,9 @@ def create_app(
 ) -> FastAPI:
     tenants_root = tenants_root if tenants_root is not None else config.TENANTS_DIR
     settings_file = settings_file if settings_file is not None else config.SETTINGS_FILE
-    templates = Jinja2Templates(directory=config.TEMPLATES_DIR)
-    templates.env.filters["filesize"] = extractfiles.format_bytes
-    # ClerkJS needs the publishable key + Frontend API host; None simply
-    # hides the script tags (tests run without Clerk env).
-    templates.env.globals["clerk_pk"] = auth._publishable_key()
-    templates.env.globals["clerk_fqdn"] = auth.clerk_fqdn()
 
     app = FastAPI(
         title="UKG Extracts Console",
-        dependencies=[Depends(auth.require_auth)],
         # FastAPI mounts the schema routes outside the auth dependency, so they
         # would be reachable unauthenticated; the console does not serve them.
         openapi_url=None,
@@ -71,55 +66,41 @@ def create_app(
     )
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
-    app.state.templates = templates
+
     async def not_authenticated_handler(request: Request, exc: auth.NotAuthenticated):
-        if request.url.path.startswith("/api"):
-            from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=401, content={"error": "unauthorized"})
-        return await auth.redirect_to_login(request, exc)
+        return JSONResponse(status_code=401, content={"error": "unauthorized"})
 
     app.add_exception_handler(auth.NotAuthenticated, not_authenticated_handler)
 
     @app.exception_handler(RequestValidationError)
     async def api_validation_handler(request: Request, exc: RequestValidationError):
-        if request.url.path.startswith("/api"):
-            first = exc.errors()[0] if exc.errors() else {}
-            msg = str(first.get("msg", "invalid request"))
-            return JSONResponse(status_code=422, content={"error": msg})
-        return JSONResponse(status_code=422, content={"detail": exc.errors()})
+        first = exc.errors()[0] if exc.errors() else {}
+        msg = str(first.get("msg", "invalid request"))
+        return JSONResponse(status_code=422, content={"error": msg})
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-        if request.url.path.startswith("/api"):
-            payload = exc.detail if isinstance(exc.detail, dict) else {"error": str(exc.detail)}
-            return JSONResponse(status_code=exc.status_code, content=payload)
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        payload = exc.detail if isinstance(exc.detail, dict) else {"error": str(exc.detail)}
+        return JSONResponse(status_code=exc.status_code, content=payload)
 
     # Permanently auth-exempt: the health probe must answer without login.
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
 
-    # Login is the other exempt path (see auth.EXEMPT_PATHS): it renders the
-    # ClerkJS sign-in. On success ClerkJS sets the __session cookie and the
-    # page redirects back to `next` (same-site paths only: no open redirects).
-    @app.get("/login")
-    def login_form(request: Request, next: str = ""):
-        target = next if next.startswith("/") and not next.startswith("//") else "/"
-        return templates.TemplateResponse(
-            request, "login.html", {"next": target}
-        )
+    # The SPA's viewer loads its self-hosted perspective assets from here;
+    # same Clerk gate as the API (scripts/styles send the __session cookie).
+    @app.get("/files-static/{name:path}", dependencies=[Depends(auth.require_auth)])
+    def files_static(name: str):
+        root = (config.CONSOLE_DIR / "static" / "perspective").resolve()
+        candidate = (root / name).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(candidate)
 
-    @app.post("/logout")
-    def logout(request: Request):
-        # No server session to clear (stateless verified JWTs); the page
-        # signs out via ClerkJS and lands back on /login.
-        return templates.TemplateResponse(request, "signout.html", {})
-
-    # All console pages live in routes.router; the app-level auth dependency
-    # above gates every one of them (only /healthz and /login are exempt).
+    # Every console endpoint lives in api.router; the router's auth dependency
+    # gates each one (only /healthz is exempt — see auth.EXEMPT_PATHS).
     app.include_router(api.api_router)
-    app.include_router(routes.router)
 
     # Embedded metrics dashboard: mounted ASGI apps bypass FastAPI's dependency
     # system, so the marimo app sits behind an explicit Clerk gate.

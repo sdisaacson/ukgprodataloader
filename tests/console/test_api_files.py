@@ -50,11 +50,10 @@ def _seed_extract(tmp_path, tables=("pay_register", "person_details")):
 
 
 def _use_extracts_root(client, tmp_path):
-    # the legacy form route until Task 3 adds POST /api/settings
-    r = client.post("/settings", data={
-        "extracts_root": str(tmp_path / "extracts"), "concurrency_cap": "2",
-    }, follow_redirects=True)
-    assert r.status_code == 200
+    r = client.post("/api/settings", json={
+        "extracts_root": str(tmp_path / "extracts"), "concurrency_cap": 2,
+    })
+    assert r.status_code == 200 and r.json() == {"ok": True}
 
 
 def _tenant_dir(tmp_path):
@@ -134,6 +133,147 @@ def test_download_serves_attachment_and_blocks_traversal(client, tmp_path):
     r = client.get(f"/api/tenants/retail-department/files/download?batch={batch}&name=pay_register.zip")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
     assert client.get(f"/api/tenants/retail-department/files/download?batch=../../etc&name=passwd").status_code == 404
+    assert client.get(f"/api/tenants/retail-department/files/download?batch={batch}&name=../x.zip").status_code == 404
+
+
+# --- data endpoint depth (migrated from the legacy files-page tests) ---
+
+def _tables_dir(tmp_path):
+    return tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+
+
+def test_data_csv_columns_are_strings(client, tmp_path):
+    """Spec: CSV values display as the DBAs' contract wrote them — '4500.00'
+    must not lose its trailing zeros to type inference."""
+    import pyarrow as pa
+    import pyarrow.ipc as ipc
+
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    f = _tables_dir(tmp_path) / "pay_register" / "pay_register.csv"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("employee,amount\nADJ,4500.00\n", encoding="utf-8")
+    r = client.get("/api/tenants/retail-department/files/data?file=pay_register/pay_register.csv")
+    assert r.status_code == 200
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    assert table.schema.field("amount").type == pa.string()
+    assert table.column("amount").to_pylist() == ["4500.00"]
+
+
+def test_data_malformed_file_is_400_not_500(client, tmp_path):
+    """Partially-written or corrupt files exist (live runs, crashed runs);
+    viewing one must answer 4xx with the parse message, never 500."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    f = _tables_dir(tmp_path) / "pay_register" / "pay_register.csv"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"a,b\n\xff\xfe,broken-utf8\n")
+    r = client.get("/api/tenants/retail-department/files/data?file=pay_register/pay_register.csv")
+    assert 400 <= r.status_code < 500
+    assert r.status_code != 500
+
+
+def test_data_jsonl_nested_arrays_are_stringified(client, tmp_path):
+    """Perspective's engine cannot zip ragged list columns (deductions(5) vs
+    earnings(3) in one row). Nested values must ship as JSON strings so the
+    grid renders; top-level columns stay as-is."""
+    import json as _json
+
+    import pyarrow as pa
+    import pyarrow.ipc as ipc
+
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    f = _tables_dir(tmp_path) / "company_pay_statements" / "company_pay_statements.00001.CABIWK.p0001.jsonl"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(
+        '{"employee": "E1", "deductions": [1, 2, 3], "earnings": [1]}\n'
+        '{"employee": "E2", "deductions": [], "earnings": [4, 5]}\n',
+        encoding="utf-8",
+    )
+    r = client.get("/api/tenants/retail-department/files/data?file=company_pay_statements/company_pay_statements.00001.CABIWK.p0001.jsonl")
+    assert r.status_code == 200
+    with pa.BufferReader(r.content) as buf:
+        table = ipc.open_file(buf).read_all()
+    assert table.schema.field("employee").type == pa.string()
+    assert table.column("employee").to_pylist() == ["E1", "E2"]
+    for nested in ("deductions", "earnings"):
+        assert table.schema.field(nested).type == pa.string(), nested
+    assert _json.loads(table.column("deductions").to_pylist()[0]) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("bad", [
+    "../../secrets", "_dlt_loads/x.jsonl", "company_pay_statements/notes.csv",
+    "a/b/c.csv", "/etc/passwd", "company_pay_statements",
+])
+def test_data_traversal_is_404(client, tmp_path, bad):
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path)
+    assert client.get(
+        "/api/tenants/retail-department/files/data", params={"file": bad}
+    ).status_code == 404
+
+
+# --- numeric-column helpers (moved into console.api at the cutover) ---
+
+def test_numeric_csv_columns_mark_only_all_numeric_columns(tmp_path):
+    from console.api import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_text("employee,amount,code,empty,mixed\nADJ,4500.00,610,,1\nXY2,12.5,300,N/A,x\n")
+    assert _numeric_csv_columns(f) == ["amount", "code"]
+
+
+def test_numeric_csv_columns_empty_or_headerless(tmp_path):
+    from console.api import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_text("a,b\n,\n")
+    assert _numeric_csv_columns(f) == []
+    g = tmp_path / "y.csv"
+    g.write_text("")
+    assert _numeric_csv_columns(g) == []
+
+
+def test_numeric_csv_columns_survives_broken_utf8(tmp_path):
+    from console.api import _numeric_csv_columns
+
+    f = tmp_path / "x.csv"
+    f.write_bytes(b"a,b\n\xff\xfe,x\n")
+    assert _numeric_csv_columns(f) == []
+
+
+def test_numeric_jsonl_columns_follow_value_types(tmp_path):
+    from console.api import _numeric_jsonl_columns
+
+    f = tmp_path / "x.jsonl"
+    f.write_text('{"a": 1, "b": "x", "c": true, "d": null}\n{"a": 2.5, "d": 3}\n')
+    # nulls are blanks: they don't disqualify a column, same as empty CSV cells
+    assert _numeric_jsonl_columns(f) == ["a", "d"]
+
+
+def test_numeric_jsonl_columns_survives_broken_lines(tmp_path):
+    from console.api import _numeric_jsonl_columns
+
+    f = tmp_path / "x.jsonl"
+    f.write_text('{"a": 1}\nnot json\n{"a": "s"}\n')
+    assert _numeric_jsonl_columns(f) == []
+
+
+# --- passphrase discipline (migrated from the legacy compress page tests) ---
+
+def test_passphrase_never_written_under_tenant_dir(client, tmp_path):
+    """The passphrase transits memory only: after a batch, no file under the
+    tenant dir may contain it."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _run_one_batch(tmp_path)
+    pw = compress.RESULTS[compress.read_status(_tenant_dir(tmp_path)).batch_id]
+    leaked = [f for f in _tenant_dir(tmp_path).rglob("*")
+              if f.is_file() and pw in f.read_text(encoding="utf-8", errors="ignore")]
+    assert leaked == []
 
 
 def test_view_meta_and_data(client, tmp_path):

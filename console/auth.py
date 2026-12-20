@@ -1,24 +1,24 @@
 """Clerk authentication gate for the UKG extracts console.
 
-Replaces the single-password model: every console route requires a valid
-Clerk session (the __session cookie that ClerkJS sets on the app's domain,
-or a Bearer token). Verification runs locally against CLERK_JWT_KEY
-(networkless); unauthenticated requests raise NotAuthenticated, which the
-app turns into a redirect to /login — ClerkJS there renders the sign-in.
+Every console route requires a valid Clerk session (the __session cookie that
+ClerkJS sets on the app's domain, or a Bearer token). Verification runs
+locally against CLERK_JWT_KEY (networkless); unauthenticated requests raise
+NotAuthenticated, which the app turns into 401 JSON — the SPA's apiFetch
+renders the reason inline, and the ASGI gate in front of /metrics 401s the
+same way.
 """
 
 import base64
 import os
 
 from fastapi import Request
-from fastapi.responses import RedirectResponse
 
 from clerk_backend_api import Clerk
 from clerk_backend_api.security import authenticate_request
 from clerk_backend_api.security.types import AuthenticateRequestOptions
 
 SESSION_KEY = "authenticated"  # kept for the metrics ASGI gate's scope checks
-EXEMPT_PATHS = frozenset({"/healthz", "/login"})
+EXEMPT_PATHS = frozenset({"/healthz"})
 DEFAULT_AUTHORIZED_PARTIES = ("http://localhost:8000", "http://localhost:5173",
                               "http://127.0.0.1:8000")
 
@@ -72,12 +72,9 @@ def _authenticate(request: Request):
 
 
 def require_auth(request: Request) -> None:
-    """Redirect unauthenticated requests to the login page.
-
-    Registered as a global dependency, so every route is gated unless its
-    path is exempt. Raises instead of returning a redirect because FastAPI
-    does not short-circuit on responses returned from decorator-level
-    dependencies; `redirect_to_login` turns the exception into the 302.
+    """Verify the Clerk session on the request; raise NotAuthenticated when
+    signed out (the app's handler answers 401 JSON). Registered as a router
+    dependency, so every /api route is gated unless its path is exempt.
     """
     if request.url.path in EXEMPT_PATHS:
         return
@@ -86,9 +83,9 @@ def require_auth(request: Request) -> None:
     except NotAuthenticated:
         raise
     except Exception:
-        # Misconfiguration or a Clerk/JWKS outage must land the operator on
-        # the sign-in page, never a 500 wall (fail closed, fail gently).
-        raise NotAuthenticated()
+        # Misconfiguration or a Clerk/JWKS outage must fail closed as signed
+        # out, never surface a 500 wall.
+        raise NotAuthenticated() from None
     if not state.is_signed_in:
         raise NotAuthenticated()
     request.state.user_id = (state.payload or {}).get("sub")
@@ -106,12 +103,6 @@ def boot_check() -> str | None:
         "origins. Sign-ins from any other domain (e.g. a production host) "
         "will be rejected in a redirect loop — set it to your app's origin."
     )
-
-
-async def redirect_to_login(
-    request: Request, exc: NotAuthenticated
-) -> RedirectResponse:
-    return RedirectResponse("/login", status_code=302)
 
 
 def _publishable_key() -> str:

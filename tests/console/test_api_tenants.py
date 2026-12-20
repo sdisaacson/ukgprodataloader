@@ -1,6 +1,7 @@
 # tests/console/test_api_tenants.py
 """API-level tenant endpoints: auth, list, create, detail, run/cancel."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -70,12 +71,83 @@ def test_tenant_detail_shape(client, tmp_path):
     assert d["status"]["state"] == "idle"
     assert d["secrets_set"] == {"api_key": True, "client_id": True,
                                 "username": True, "password": True}
+    assert d["milestones"] is None  # no metrics db yet: no milestones line
 
 
 def test_tenant_create_via_api(client):
     create_retail(client)
     r = client.post("/api/tenants", json={"display_name": "", "base_url": "https://x"})
     assert r.status_code == 422 and "error" in r.json()
+
+
+def test_run_rejects_malformed_dates(client, tmp_path):
+    """A bad date is a 422 JSON error, never a 500, and spawns no run
+    (start_run validates dates before any state change)."""
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    r = client.post("/api/tenants/retail-department/run",
+                    json={"start_date": "2026/12/08", "end_date": "2026-12-08"})
+    assert r.status_code == 422 and r.json() == {"error": "invalid dates"}
+    assert runner.read_status(tdir).state == "idle"  # no run was started
+
+
+def _metrics_row(stage: str, recorded_at: str) -> dict:
+    """One full job_metrics row the way the pipeline writes them."""
+    return {
+        "recorded_at": recorded_at,
+        "pipeline_name": "ukg_extracts_pipeline",
+        "stage_name": stage,
+        "load_id": "pkg-1",
+        "step": "extract",
+        "started_at": None,
+        "finished_at": None,
+        "duration_sec": 1.0,
+        "has_exception": 0,
+        "exception": None,
+        "total_rows": 1,
+        "job_count": 1,
+        "job_id": None,
+        "job_state": None,
+        "file_size_bytes": None,
+    }
+
+
+def test_tenant_detail_milestones_from_metrics_db(client, tmp_path):
+    """A finished run keeps its `started`; milestones read from the metrics db
+    are frozen to that run (the contract's {count,last_stage,last_at,failed_stage})."""
+    from datetime import datetime, timedelta, timezone
+
+    from metrics_logger import save_metrics_to_sqlite
+
+    create_retail(client)
+    tdir = tmp_path / "tenants" / "retail-department"
+    now = datetime.now(timezone.utc)
+    save_metrics_to_sqlite(
+        [
+            _metrics_row("paygroup_payperiods", (now - timedelta(minutes=10)).isoformat()),
+            _metrics_row("pay_register", (now - timedelta(minutes=2)).isoformat()),
+        ],
+        db_path=str(tdir / "pipeline_metrics.sqlite"),
+    )
+    (tdir / "run.status").write_text(json.dumps({
+        "state": "done", "pid": 99999, "started": (now - timedelta(hours=1)).isoformat(),
+        "ended": now.isoformat(), "exit_code": 0, "reason": None,
+    }), encoding="utf-8")
+
+    d = client.get("/api/tenants/retail-department").json()
+
+    assert d["milestones"]["count"] == 2
+    assert d["milestones"]["last_stage"] == "pay_register"  # the later stage
+    assert d["milestones"]["last_at"] == (now - timedelta(minutes=2)).isoformat()
+    assert d["milestones"]["failed_stage"] is None
+
+
+def test_api_responses_never_contain_secrets(client):
+    """Pin (migrated from the page routes): no /api response ever echoes a
+    saved secret value back."""
+    create_retail(client)
+    for path in ("/api/tenants", "/api/tenants/retail-department", "/api/settings"):
+        assert "SEKRIT-" not in client.get(path).text, f"secret value leaked on {path}"
 
 
 def test_run_and_cancel_via_api(client, tmp_path):
@@ -94,5 +166,11 @@ def test_run_and_cancel_via_api(client, tmp_path):
     assert runner.read_status(tdir).state == "cancelled"
 
 
-def test_api_404_unknown_slug(client):
+def test_api_404_unknown_slug(client, tmp_path):
+    """Guard before every mutating call: a bad slug 404s and materializes
+    nothing on disk."""
     assert client.get("/api/tenants/nope").status_code == 404
+    assert client.post("/api/tenants/nope/run", json={}).status_code == 404
+    assert client.post("/api/tenants/nope/cancel", json={}).status_code == 404
+    assert client.post("/api/tenants/nope/settings", json={"base_url": "https://x"}).status_code == 404
+    assert not (tmp_path / "tenants" / "nope").exists()
