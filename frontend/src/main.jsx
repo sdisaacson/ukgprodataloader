@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ClerkProvider, SignedIn, SignedOut, SignIn } from "@clerk/clerk-react";
 import { BrowserRouter } from "react-router-dom";
 
+import App from "./App";
 import "./styles.css";
 
 const clerkPublishableKey =
@@ -27,23 +28,5 @@ if (!clerkPublishableKey) {
         </BrowserRouter>
       </ClerkProvider>
     </StrictMode>
-  );
-}
-
-function App() {
-  return (
-    <>
-      <nav>
-        <span className="brand">
-          <span className="product">UKG Extracts Console</span>
-        </span>
-        <a href="/">Tenants</a>
-        <a href="/settings">Settings</a>
-      </nav>
-      <main>
-        <h1>UKG Extracts Console</h1>
-        <p>SPA shell — pages arrive in the next tasks.</p>
-      </main>
-    </>
   );
 }
