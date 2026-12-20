@@ -1,5 +1,10 @@
 # tests/console/test_api_settings.py
-"""API-level settings endpoints: app settings round-trip, tenant settings."""
+"""API-level settings endpoints: app settings round-trip, tenant settings,
+and the SMTP password secret (0600 file beside settings.json, never returned)."""
+
+import json
+import os
+import stat
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,6 +60,54 @@ def test_app_settings_bad_tls(client):
 def test_app_settings_bad_cap(client):
     r = client.post("/api/settings", json={"extracts_root": "/x", "concurrency_cap": 0})
     assert r.status_code == 422
+
+
+def test_smtp_password_set_flag_absent_by_default(client):
+    data = client.get("/api/settings").json()
+    assert data["smtp_password_set"] is False
+
+
+def test_smtp_password_saved_as_0600_secret_never_returned(client, tmp_path):
+    """The password lands in smtp.secrets.json (0600) beside settings.json —
+    never in settings.json itself, never in any API response."""
+    r = client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2,
+        "smtp_host": "smtp.example.com", "smtp_port": 587,
+        "smtp_user": "extracts@example.com", "smtp_tls": "starttls",
+        "smtp_password": "pw-secret-123",
+    })
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    secrets_file = tmp_path / "smtp.secrets.json"
+    assert secrets_file.exists()
+    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+    assert "pw-secret-123" not in (tmp_path / "settings.json").read_text(encoding="utf-8")
+    assert appsettings.load_smtp_password(tmp_path / "settings.json") == "pw-secret-123"
+    assert "pw-secret-123" not in client.get("/api/settings").text
+    assert client.get("/api/settings").json()["smtp_password_set"] is True
+
+
+def test_smtp_password_blank_keeps_saved(client, tmp_path):
+    sf = tmp_path / "settings.json"
+    client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2, "smtp_password": "first-pw"})
+    r = client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2})
+    assert r.status_code == 200
+    assert appsettings.load_smtp_password(sf) == "first-pw"
+    r = client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2, "smtp_password": ""})
+    assert r.status_code == 200
+    assert appsettings.load_smtp_password(sf) == "first-pw"
+
+
+def test_smtp_password_overwrite(client, tmp_path):
+    sf = tmp_path / "settings.json"
+    client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2, "smtp_password": "first-pw"})
+    r = client.post("/api/settings", json={
+        "extracts_root": "/tmp/x", "concurrency_cap": 2, "smtp_password": "second-pw"})
+    assert r.status_code == 200
+    assert appsettings.load_smtp_password(sf) == "second-pw"
 
 
 def create_retail(client) -> None:

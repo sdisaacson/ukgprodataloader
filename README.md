@@ -93,9 +93,13 @@ backwards for the DBAs' display contract:
 ## Settings
 
 The Settings page sets where extracts are written (`extracts_root`, stored in
-`console/settings.json`) and the concurrency cap. Tenant `bucket_url`s are
-regenerated from the current extracts root at each run start and never stored,
-so relocating the extracts root is a settings update — not per-tenant edits.
+`console/settings.json`), the concurrency cap, and the SMTP credentials that
+deliver archive passphrases. The SMTP password is saved to
+`console/smtp.secrets.json` (mode 0600, never committed, never rendered
+back — blank keeps the saved value); an `SMTP_PASSWORD` environment variable
+overrides it at send time. Tenant `bucket_url`s are regenerated from the
+current extracts root at each run start and never stored, so relocating the
+extracts root is a settings update — not per-tenant edits.
 
 Extracts land at `<extracts_root>/<slug>/data_extracts/ukg_extracts/`.
 

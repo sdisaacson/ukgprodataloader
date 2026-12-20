@@ -3,6 +3,7 @@ import { apiFetch } from "../api";
 
 export default function Settings() {
   const [form, setForm] = useState(null);
+  const [smtpPassword, setSmtpPassword] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,9 +34,11 @@ export default function Settings() {
           smtp_from: form.smtp_user, // the username doubles as the sender address
           smtp_user: form.smtp_user,
           smtp_tls: form.smtp_tls,
+          smtp_password: smtpPassword, // blank = keep the saved value
         },
       });
       setSaved(true);
+      setSmtpPassword("");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -70,9 +73,14 @@ export default function Settings() {
             onChange={(e) => set("smtp_port", e.target.value)} /></label>
           <label>Username <input name="smtp_user" value={form.smtp_user}
             onChange={(e) => set("smtp_user", e.target.value)} /></label>
+          <label>Password <input name="smtp_password" type="password" autoComplete="new-password"
+            value={smtpPassword}
+            placeholder={form.smtp_password_set ? "saved · leave blank to keep" : ""}
+            onChange={(e) => { setSmtpPassword(e.target.value); setSaved(false); }} /></label>
           <p><small>Also used as the sender address. Blank username = no authentication.
-            Password comes from the SMTP_PASSWORD environment variable. SMTP delivers
-            archive passphrases to each tenant's contact email.</small></p>
+            The password is saved server-side (never shown again); an SMTP_PASSWORD
+            environment variable overrides it at send time. SMTP delivers archive
+            passphrases to each tenant's contact email.</small></p>
           <label>TLS mode
             <select name="smtp_tls" value={form.smtp_tls}
               onChange={(e) => set("smtp_tls", e.target.value)}>

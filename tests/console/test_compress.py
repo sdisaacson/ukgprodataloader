@@ -228,6 +228,44 @@ def test_email_sent_when_configured(tmp_tenant, monkeypatch):
     assert sent["msg"].count("pay_register.zip") >= 1
 
 
+def test_email_uses_saved_password_env_wins(tmp_tenant, monkeypatch):
+    """The send path prefers SMTP_PASSWORD; without it, the saved smtp
+    secret (smtp_password_loader) authenticates the login."""
+    _seed_extract(tmp_tenant)
+    sent = {}
+    monkeypatch.setattr(notify.smtplib, "SMTP", lambda *a: _FakeSMTP(sent))
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    from console.appsettings import AppSettings
+
+    def _settings():
+        return AppSettings(extracts_root=tmp_tenant.parent / "extracts",
+                           concurrency_cap=2, smtp_host="h", smtp_port=1,
+                           smtp_from="s@x", smtp_user="extracts@example.com")
+
+    st = _start_compress(
+        tmp_tenant,
+        settings_loader=_settings,
+        contact_loader=lambda: "billing@customer.example",
+        smtp_password_loader=lambda: "saved-pw",
+    )
+    _wait_state(tmp_tenant, "done")
+    status = compress.read_status(tmp_tenant)
+    assert status.emailed is True and status.email_error is None
+    assert sent["login"] == ("extracts@example.com", "saved-pw")
+
+    monkeypatch.setenv("SMTP_PASSWORD", "env-pw")
+    sent.clear()
+    _seed_extract(tmp_tenant)  # the first batch deleted the originals after verifying
+    st = _start_compress(
+        tmp_tenant,
+        settings_loader=_settings,
+        contact_loader=lambda: "billing@customer.example",
+        smtp_password_loader=lambda: "saved-pw",
+    )
+    _wait_state(tmp_tenant, "done")
+    assert sent["login"] == ("extracts@example.com", "env-pw")
+
+
 def test_email_failure_is_not_batch_failure(tmp_tenant, monkeypatch):
     _seed_extract(tmp_tenant)
     from console.appsettings import AppSettings
@@ -261,6 +299,9 @@ def _FakeSMTP(sent):  # noqa: N802 - tiny recording double for the email test
 
         def starttls(self):
             pass
+
+        def login(self, user, password):
+            sent["login"] = (user, password)
 
         def sendmail(self, frm, to, msg):
             sent["msg"] = msg

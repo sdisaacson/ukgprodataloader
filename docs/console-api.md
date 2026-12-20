@@ -43,6 +43,11 @@ Last verified against `feat/spa-frontend` 2026-12-20.
   settings POST preserve the stored values. Stored per-tenant in
   `console/tenants/<slug>/.dlt/secrets.toml` (mode 0600, never committed). Responses never
   contain secrets (pinned by `test_api_responses_never_contain_secrets`).
+- **The SMTP password** is write-only the same way: `POST /api/settings` accepts
+  `smtp_password` (blank keeps the saved value); `GET /api/settings` reports only
+  `smtp_password_set`. Stored in `console/smtp.secrets.json` (mode 0600, gitignored — never
+  inside `settings.json`). At send time the `SMTP_PASSWORD` environment variable overrides the
+  saved value.
 
 ## Endpoints
 

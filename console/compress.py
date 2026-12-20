@@ -132,6 +132,7 @@ def start_compress(
     tables: list[str],
     settings_loader=None,
     contact_loader=None,
+    smtp_password_loader=None,
 ) -> CompressStatus:
     """Launch one compress job for the tenant; CompressError on refusal."""
     tables = [t for t in dict.fromkeys(tables) if t]  # dedupe, keep order
@@ -169,7 +170,7 @@ def start_compress(
         threading.Thread(
             target=_run_batch,
             args=(tenant_dir, tables_dir, batch_dir, batch_id, tables, passphrase,
-                  settings_loader, contact_loader),
+                  settings_loader, contact_loader, smtp_password_loader),
             name=f"compress-{slug}",
             daemon=True,
         ).start()
@@ -189,6 +190,7 @@ def _run_batch(
     passphrase: str,
     settings_loader,
     contact_loader,
+    smtp_password_loader=None,
 ) -> None:
     """Worker: encrypt+verify+delete per table, then hand off the passphrase.
     Completed tables stay completed on a mid-batch failure: their entries
@@ -220,7 +222,11 @@ def _run_batch(
                     port=s.smtp_port,
                     sender=s.smtp_from,
                     user=s.smtp_user,
-                    password=os.environ.get("SMTP_PASSWORD"),
+                    # SMTP_PASSWORD env wins (deployment override); otherwise
+                    # the saved smtp secret authenticates
+                    password=os.environ.get("SMTP_PASSWORD")
+                    or (smtp_password_loader() if smtp_password_loader else "")
+                    or None,
                     tls=s.smtp_tls,
                     to_addr=contact,
                     tenant_name=tenant_name,

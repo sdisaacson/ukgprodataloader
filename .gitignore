@@ -228,5 +228,6 @@ console/.password
 console/clerk.env
 console/extracts/
 console/settings.json
+console/smtp.secrets.json
 pipeline_metrics.sqlite.*
 /*.parquet

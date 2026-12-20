@@ -362,6 +362,7 @@ def tenant_compress_api(request: Request, slug: str, body: CompressRequest = Com
             settings_loader=lambda: appsettings.load_settings(_settings_file(request)),
             contact_loader=lambda: registry.get_tenant(
                 _tenants_root(request), slug).contact_email,
+            smtp_password_loader=lambda: appsettings.load_smtp_password(_settings_file(request)),
         )
     except compress.CompressError as e:
         if e.reason in ("compress-active", "run-active"):
@@ -455,6 +456,7 @@ def app_settings_get(request: Request):
         "smtp_from": s.smtp_from,
         "smtp_user": s.smtp_user,
         "smtp_tls": s.smtp_tls,
+        "smtp_password_set": bool(appsettings.load_smtp_password(_settings_file(request))),
     }
 
 
@@ -466,6 +468,7 @@ class AppSettingsRequest(BaseModel):
     smtp_from: str = ""
     smtp_user: str = ""
     smtp_tls: str = "starttls"
+    smtp_password: str = ""  # write-only: blank keeps the saved value
 
 
 @api_router.post("/settings")
@@ -485,4 +488,6 @@ def app_settings_update(request: Request, body: AppSettingsRequest = AppSettings
             smtp_from=smtp_user, smtp_user=smtp_user, smtp_tls=body.smtp_tls,
         ),
     )
+    if body.smtp_password.strip():
+        appsettings.save_smtp_password(_settings_file(request), body.smtp_password)
     return {"ok": True}

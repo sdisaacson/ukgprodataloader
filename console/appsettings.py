@@ -1,6 +1,7 @@
 """App-level settings (extracts root, concurrency cap, SMTP) persisted as JSON."""
 
 import json
+import os
 from pathlib import Path
 from typing import NamedTuple
 
@@ -61,3 +62,29 @@ def save_settings(settings_file: Path, s: AppSettings) -> None:
         + "\n",
         encoding="utf-8",
     )
+
+
+def smtp_secrets_file(settings_file: Path) -> Path:
+    """The SMTP password lives beside settings.json, never inside it: the
+    settings file is plaintext JSON, the secrets file is 0600 + gitignored."""
+    return settings_file.parent / "smtp.secrets.json"
+
+
+def load_smtp_password(settings_file: Path) -> str:
+    """The saved SMTP password; empty when unset or unreadable."""
+    try:
+        data = json.loads(smtp_secrets_file(settings_file).read_text(encoding="utf-8"))
+        return str(data.get("smtp_password", ""))
+    except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError, ValueError):
+        return ""
+
+
+def save_smtp_password(settings_file: Path, password: str) -> None:
+    f = smtp_secrets_file(settings_file)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # O_CREAT mode is skipped for pre-existing files; enforce 0600
+        os.write(fd, (json.dumps({"smtp_password": password}, indent=2) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
