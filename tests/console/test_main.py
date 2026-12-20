@@ -1,6 +1,9 @@
 """App-level behavior: uvicorn build, disabled schema routes, the marimo gate,
 and the estimate feature's absent web surface."""
 
+import asyncio
+import types
+
 import uvicorn
 from fastapi.testclient import TestClient
 
@@ -58,3 +61,54 @@ def test_estimate_web_surface_stays_gone(tmp_path):
     c = _client(tmp_path)
     assert c.get("/api/tenants/retail-department/estimate").status_code == 404
     assert c.post("/api/tenants/retail-department/estimate", json={}).status_code == 404
+
+
+def test_metrics_gate_accepts_websocket_handshake(monkeypatch):
+    """The marimo kernel rides a websocket whose handshake carries the same
+    __session cookie. Starlette's Request asserts scope type == "http", so the
+    gate must lend the websocket scope an http type before verifying —
+    otherwise every kernel connection dies as marimo's 'kernel not found'."""
+    from console import auth
+    from console.app import _ClerkGate
+
+    accepted = []
+
+    async def inner(scope, receive, send):
+        accepted.append(scope["type"])
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        raise AssertionError(f"gate sent {message['type']}: socket was closed")
+
+    monkeypatch.setattr(auth, "_authenticate", lambda request: types.SimpleNamespace(
+        is_signed_in=True, payload={"sub": "user_1"}))
+    scope = {"type": "websocket", "path": "/metrics/ws",
+             "headers": [(b"cookie", b"__session=valid.token.here")],
+             "query_string": b"session_id=s_1", "scheme": "ws", "subprotocols": []}
+    asyncio.run(_ClerkGate(inner)(scope, receive, send))
+    assert accepted == ["websocket"]
+
+
+def test_metrics_gate_rejects_signed_out_websocket(monkeypatch):
+    """Without a session the kernel socket closes (1008), not 500s or passes."""
+    from console import auth
+    from console.app import _ClerkGate
+
+    async def inner(scope, receive, send):
+        raise AssertionError("gate let a signed-out socket through")
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    sent = []
+    async def send(message):
+        sent.append(message)
+
+    monkeypatch.setattr(auth, "_authenticate", lambda request: types.SimpleNamespace(
+        is_signed_in=False, payload=None))
+    scope = {"type": "websocket", "path": "/metrics/ws",
+             "headers": [], "query_string": b"", "scheme": "ws", "subprotocols": []}
+    asyncio.run(_ClerkGate(inner)(scope, receive, send))
+    assert sent == [{"type": "websocket.close", "code": 1008}]

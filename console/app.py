@@ -31,22 +31,40 @@ class _ClerkGate:
         self.inner = inner
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] not in ("http", "websocket"):
+        proto = scope["type"]  # "http" | "websocket", before any rewrite
+        if proto not in ("http", "websocket"):
             await self.inner(scope, receive, send)
             return
+        # Starlette's Request asserts scope["type"] == "http"; the verifier
+        # only needs the headers, so verify against an http-flavored copy —
+        # the inner app still gets the original websocket scope (without
+        # this, every kernel handshake dies as marimo's 'kernel not found').
+        verify_scope = scope
+        if proto == "websocket":
+            verify_scope = {**scope, "type": "http",
+                            "scheme": "https" if scope.get("scheme") == "wss" else "http"}
         try:
             # off the event loop: the JWKS fallback path performs network I/O
-            state = await anyio.to_thread.run_sync(auth._authenticate, Request(scope))
-        except Exception:
-            state = None  # unconfigured/misconfigured Clerk behaves as signed out
+            state = await anyio.to_thread.run_sync(auth._authenticate, Request(verify_scope))
+        except Exception as exc:
+            # unconfigured/misconfigured Clerk behaves as signed out — but log
+            # it: a silent close here reads as marimo's "kernel not found"
+            print(f"metrics gate: verification error on {proto}: "
+                  f"{type(exc).__name__}: {exc}", flush=True)
+            state = None
         if state is None or not state.is_signed_in:
-            if scope["type"] == "websocket":
+            if proto == "websocket":
+                print(f"metrics gate: websocket rejected "
+                      f"({'verification error' if state is None else 'signed out'})",
+                      flush=True)
                 await send({"type": "websocket.close", "code": 1008})
             else:
                 await JSONResponse(
                     status_code=401, content={"error": "unauthorized"}
                 )(scope, receive, send)
             return
+        if proto == "websocket":
+            print("metrics gate: websocket accepted", flush=True)
         await self.inner(scope, receive, send)
 
 
