@@ -51,9 +51,14 @@ def test_config_missing_secret_raises(monkeypatch):
 
 
 def test_authorized_parties_default_when_unset(monkeypatch, clerk_env):
+    """The default covers both dev (5173) and the compose deploy (8080): a
+    missing origin here rejects every token minted on that origin — the
+    'signed in but session expired everywhere' failure."""
     monkeypatch.delenv("CLERK_AUTHORIZED_PARTIES", raising=False)
     cfg = auth.clerk_config()
-    assert "http://localhost:5173" in cfg["authorized_parties"]
+    for origin in ("http://localhost:5173", "http://localhost:8080",
+                   "http://127.0.0.1:8080"):
+        assert origin in cfg["authorized_parties"], origin
 
 
 def test_require_auth_signed_in_passes_and_stashes_user(monkeypatch, clerk_env):

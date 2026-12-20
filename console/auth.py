@@ -19,8 +19,13 @@ from clerk_backend_api.security.types import AuthenticateRequestOptions
 
 SESSION_KEY = "authenticated"  # kept for the metrics ASGI gate's scope checks
 EXEMPT_PATHS = frozenset({"/healthz"})
+# Dev (:5173) + the two-container compose deploy (:8080). A token minted on
+# an origin missing from this list (or from CLERK_AUTHORIZED_PARTIES) is
+# rejected on every API call: the operator stays "signed in" but every
+# screen 401s.
 DEFAULT_AUTHORIZED_PARTIES = ("http://localhost:8000", "http://localhost:5173",
-                              "http://127.0.0.1:8000")
+                              "http://127.0.0.1:8000",
+                              "http://localhost:8080", "http://127.0.0.1:8080")
 
 _sdk: Clerk | None = None
 

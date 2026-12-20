@@ -53,6 +53,9 @@ services:
     # deliberately (e.g. "8080:80" without the 127.0.0.1 prefix) for LAN
     # access, and set CLERK_AUTHORIZED_PARTIES to the visited origin when
     # you do.
+    # NOTE: nginx resolves "backend" once at startup. After recreating the
+    # backend alone, restart this service too (`podman compose restart
+    # frontend`) or every proxied request 502s.
     ports:
       - "127.0.0.1:8080:80"
     env_file:

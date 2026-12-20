@@ -17,7 +17,7 @@ page):
     CLERK_SECRET_KEY=sk_test_...        # backend session verification
     CLERK_JWT_KEY=-----BEGIN PUBLIC KEY...  # networkless JWT verification (PEM)
     CLERK_PUBLISHABLE_KEY=pk_test_...   # ClerkJS sign-in + session refresh
-    CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://localhost:5173,http://127.0.0.1:8000
+    CLERK_AUTHORIZED_PARTIES=http://localhost:8000,http://localhost:5173,http://127.0.0.1:8000,http://localhost:8080,http://127.0.0.1:8080
 
 Without `CLERK_SECRET_KEY` the auth gate refuses requests, and the server
 refuses to boot. For any non-localhost origin, set
