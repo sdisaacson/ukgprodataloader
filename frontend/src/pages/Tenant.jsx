@@ -124,7 +124,6 @@ export default function Tenant() {
         <StatusChip state={status.state} />
       </h1>
       {error && <p className="error">{error}</p>}
-      {saved && <p className="saved">Settings saved.</p>}
 
       <div className="card">
         <p>
@@ -184,7 +183,10 @@ export default function Tenant() {
             </label>
           ))}
           <label>Contact email <input name="contact_email" type="email" defaultValue={tenant.contact_email} /></label>
-          <button type="submit" disabled={busy}>Save settings</button>
+          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+            <button type="submit" disabled={busy}>Save settings</button>
+            {saved && <span className="saved">Settings saved.</span>}
+          </div>
         </form>
       </details>
 
