@@ -2,6 +2,7 @@ import { Routes, Route, Link } from "react-router-dom";
 import { UserButton } from "@clerk/clerk-react";
 import Tenants from "./pages/Tenants";
 import NewTenant from "./pages/NewTenant";
+import Tenant from "./pages/Tenant";
 
 export default function App() {
   return (
@@ -18,6 +19,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Tenants />} />
           <Route path="/tenants/new" element={<NewTenant />} />
+          <Route path="/tenants/:slug" element={<Tenant />} />
           <Route
             path="*"
             element={

@@ -1,9 +1,17 @@
-// Single API access point: injects the Clerk session token, parses JSON,
-// and turns 4xx {"error": reason} bodies into thrown Errors the pages render.
+// Single API access point: injects the Clerk session token (via the AuthBridge
+// in main.jsx), parses JSON, and turns 4xx {"error": reason} into thrown
+// Errors the pages render inline.
+
+let tokenGetter = null;
+
+export function setTokenGetter(fn) {
+  tokenGetter = fn;
+}
+
 export async function apiFetch(path, { method = "GET", body } = {}) {
   const options = { method, headers: {} };
-  if (window.Clerk) {
-    const token = await window.Clerk.session?.getToken?.();
+  if (tokenGetter) {
+    const token = await tokenGetter();
     if (token) options.headers.Authorization = `Bearer ${token}`;
   }
   if (body !== undefined) {
@@ -11,9 +19,7 @@ export async function apiFetch(path, { method = "GET", body } = {}) {
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
-  if (response.status === 401) {
-    throw new UnauthorizedError();
-  }
+  if (response.status === 401) throw new UnauthorizedError();
   let payload = null;
   try {
     payload = await response.json();

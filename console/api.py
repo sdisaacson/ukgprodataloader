@@ -21,6 +21,8 @@ def _status_payload(status) -> dict:
         "ended": status.ended,
         "exit_code": status.exit_code,
         "reason": status.reason,
+        "start_date": status.start_date,
+        "end_date": status.end_date,
     }
 
 
