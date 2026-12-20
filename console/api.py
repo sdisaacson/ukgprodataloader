@@ -41,19 +41,25 @@ def tenants_list(request: Request):
     return out
 
 
+class NewTenantRequest(BaseModel):
+    display_name: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    client_id: str = ""
+    username: str = ""
+    password: str = ""
+
+
 @api_router.post("/tenants", status_code=201)
-def tenant_create(request: Request, display_name: str = Form(default=""),
-                  base_url: str = Form(default=""), api_key: str = Form(default=""),
-                  client_id: str = Form(default=""), username: str = Form(default=""),
-                  password: str = Form(default="")):
+def tenant_create(request: Request, body: NewTenantRequest = NewTenantRequest()):
     try:
-        slug = registry.create_tenant(_tenants_root(request), display_name)
+        slug = registry.create_tenant(_tenants_root(request), body.display_name)
     except ValueError as e:
         raise HTTPException(status_code=422, detail={"error": str(e)})
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
     secretsio.apply_settings_update(
-        tenant_dir, base_url=base_url, api_key=api_key,
-        client_id=client_id, username=username, password=password,
+        tenant_dir, base_url=body.base_url, api_key=body.api_key,
+        client_id=body.client_id, username=body.username, password=body.password,
     )
     return {"slug": slug}
 

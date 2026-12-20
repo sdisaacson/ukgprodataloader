@@ -37,7 +37,7 @@ def client(app):
 
 
 def create_retail(client) -> None:
-    r = client.post("/api/tenants", data=NEW_TENANT_FORM)
+    r = client.post("/api/tenants", json=NEW_TENANT_FORM)
     assert r.status_code == 201, r.text
 
 
@@ -74,7 +74,7 @@ def test_tenant_detail_shape(client, tmp_path):
 
 def test_tenant_create_via_api(client):
     create_retail(client)
-    r = client.post("/api/tenants", data={"display_name": "", "base_url": "https://x"})
+    r = client.post("/api/tenants", json={"display_name": "", "base_url": "https://x"})
     assert r.status_code == 422 and "error" in r.json()
 
 

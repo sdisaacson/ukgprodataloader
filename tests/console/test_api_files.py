@@ -37,7 +37,7 @@ def client(app):
 
 
 def create_retail(client) -> None:
-    r = client.post("/api/tenants", data=NEW_TENANT_FORM)
+    r = client.post("/api/tenants", json=NEW_TENANT_FORM)
     assert r.status_code == 201, r.text
 
 

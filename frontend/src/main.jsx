@@ -10,7 +10,7 @@ import "./styles.css";
 // Bridges the React auth context into the plain apiFetch module.
 function AuthBridge() {
   const { getToken } = useAuth();
-  useEffect(() => { setTokenGetter(() => getToken); }, [getToken]);
+  useEffect(() => { setTokenGetter(() => getToken()); }, [getToken]);
   return null;
 }
 
