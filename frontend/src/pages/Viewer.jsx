@@ -25,8 +25,17 @@ function loadScript(src) {
   });
 }
 
+function loadStylesheet(href) {
+  if (document.querySelector(`link[href="${href}"]`)) return;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  document.head.appendChild(link);
+}
+
 function loadClient() {
   clientPromise ??= (async () => {
+    loadStylesheet("/files-static/viewer/dist/css/themes.css");
     await loadScript("/files-static/viewer/dist/cdn/perspective-viewer.js");
     await loadScript("/files-static/viewer-datagrid/dist/cdn/perspective-viewer-datagrid.js");
     // variable specifier: the bundler must leave this runtime import alone

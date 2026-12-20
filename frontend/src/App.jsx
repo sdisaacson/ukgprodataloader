@@ -6,6 +6,7 @@ import Tenant from "./pages/Tenant";
 import Files from "./pages/Files";
 import Viewer from "./pages/Viewer";
 import Metrics from "./pages/Metrics";
+import Settings from "./pages/Settings";
 
 export default function App() {
   return (
@@ -23,6 +24,7 @@ export default function App() {
           <Route path="/" element={<Tenants />} />
           <Route path="/tenants/new" element={<NewTenant />} />
           <Route path="/metrics" element={<Metrics />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/tenants/:slug" element={<Tenant />} />
           <Route path="/tenants/:slug/files" element={<Files />} />
           <Route path="/tenants/:slug/files/view" element={<Viewer />} />
