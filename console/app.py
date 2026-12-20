@@ -10,10 +10,11 @@ from pathlib import Path
 
 import anyio
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.templating import Jinja2Templates
 
-from console import auth, config, extractfiles, routes
+from console import api, auth, config, extractfiles, routes
 
 
 class _ClerkGate:
@@ -70,7 +71,20 @@ def create_app(
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
     app.state.templates = templates
-    app.add_exception_handler(auth.NotAuthenticated, auth.redirect_to_login)
+    async def not_authenticated_handler(request: Request, exc: auth.NotAuthenticated):
+        if request.url.path.startswith("/api"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=401, content={"error": "unauthorized"})
+        return await auth.redirect_to_login(request, exc)
+
+    app.add_exception_handler(auth.NotAuthenticated, not_authenticated_handler)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith("/api"):
+            payload = exc.detail if isinstance(exc.detail, dict) else {"error": str(exc.detail)}
+            return JSONResponse(status_code=exc.status_code, content=payload)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     # Permanently auth-exempt: the health probe must answer without login.
     @app.get("/healthz")
@@ -95,6 +109,7 @@ def create_app(
 
     # All console pages live in routes.router; the app-level auth dependency
     # above gates every one of them (only /healthz and /login are exempt).
+    app.include_router(api.api_router)
     app.include_router(routes.router)
 
     # Embedded metrics dashboard: mounted ASGI apps bypass FastAPI's dependency

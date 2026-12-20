@@ -19,7 +19,8 @@ from clerk_backend_api.security.types import AuthenticateRequestOptions
 
 SESSION_KEY = "authenticated"  # kept for the metrics ASGI gate's scope checks
 EXEMPT_PATHS = frozenset({"/healthz", "/login"})
-DEFAULT_AUTHORIZED_PARTIES = ("http://localhost:8000", "http://127.0.0.1:8000")
+DEFAULT_AUTHORIZED_PARTIES = ("http://localhost:8000", "http://localhost:5173",
+                              "http://127.0.0.1:8000")
 
 _sdk: Clerk | None = None
 
