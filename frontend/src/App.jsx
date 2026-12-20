@@ -4,6 +4,8 @@ import Tenants from "./pages/Tenants";
 import NewTenant from "./pages/NewTenant";
 import Tenant from "./pages/Tenant";
 import Files from "./pages/Files";
+import Viewer from "./pages/Viewer";
+import Metrics from "./pages/Metrics";
 
 export default function App() {
   return (
@@ -20,8 +22,10 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Tenants />} />
           <Route path="/tenants/new" element={<NewTenant />} />
+          <Route path="/metrics" element={<Metrics />} />
           <Route path="/tenants/:slug" element={<Tenant />} />
           <Route path="/tenants/:slug/files" element={<Files />} />
+          <Route path="/tenants/:slug/files/view" element={<Viewer />} />
           <Route
             path="*"
             element={
