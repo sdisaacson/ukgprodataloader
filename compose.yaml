@@ -26,6 +26,9 @@ services:
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
+      # Optional send-time override for the SMTP password saved via the
+      # Settings UI (export SMTP_PASSWORD=... before compose up to use it).
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     expose:
       - "8000"  # reached through the frontend proxy; publish 127.0.0.1:8000:8000 to debug
     volumes:
@@ -33,10 +36,13 @@ services:
       # every gated request 500s with PermissionError).
       - ./console/tenants:/app/console/tenants:Z
       - ./console/extracts:/app/console/extracts:Z
-      # Optional: mount settings.json / smtp.secrets.json only if the files
-      # exist on the host — mounting a missing path makes the engine create a
-      # directory there and the app crashes at boot. Absent files = built-in
-      # defaults (extracts at /app/console/extracts) and no saved SMTP secret.
+      # Settings persist only if the host files are mounted. Pre-create them
+      # BEFORE the first `compose up` (mounting a missing path makes the
+      # engine create a directory there and the backend crashes at boot):
+      #   touch console/settings.json console/smtp.secrets.json
+      # Then uncomment both lines. Without them the app runs on defaults and
+      # anything saved in the Settings UI (extracts root, SMTP password) is
+      # lost when the container is recreated.
       # - ./console/settings.json:/app/console/settings.json
       # - ./console/smtp.secrets.json:/app/console/smtp.secrets.json
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { apiFetch, apiFetchRaw } from "../api";
+import { apiFetch, apiFetchRaw, UnauthorizedError } from "../api";
 import { formatBytes } from "../format";
 import Confirm from "../components/Confirm";
 
@@ -106,7 +106,7 @@ export default function Files() {
       <h1>
         Extract files <small>· {slug}</small>
       </h1>
-      <p><Link to={`/tenants/${slug}`}>← back to tenant</Link> · <Link to="/metrics">Metrics</Link></p>
+      <p><Link to={`/tenants/${slug}`}>← back to tenant</Link> · <Link to={`/metrics?tenant=${encodeURIComponent(slug)}`}>Metrics</Link></p>
       {error && <p className="error">{error}</p>}
 
       {data.passphrase && (
@@ -140,6 +140,12 @@ export default function Files() {
       <h2>Compress and encrypt</h2>
       <div className="card">
         <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", flexDirection: "row", alignItems: "center",
+            gap: "0.4rem", cursor: "pointer", color: "var(--ink)" }}>
+            <input type="checkbox" checked={allSelected} onChange={toggleAll}
+              disabled={!tables.length || running} />
+            <strong>Compress All</strong>
+          </label>
           <button type="button" onClick={() => setCompressOpen(true)}
             disabled={!tables.length || running}>Compress and Encrypt</button>
           <button type="button" className="secondary" onClick={() => setDeleteOpen(true)}

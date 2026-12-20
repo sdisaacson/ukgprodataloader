@@ -20,7 +20,8 @@ export default function Confirm({ open, onClose, onConfirm, confirmLabel, busy, 
         {children}
         <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", marginTop: "1rem" }}>
           <button type="button" onClick={onConfirm} disabled={busy}>{confirmLabel}</button>
-          <button type="button" className="secondary" onClick={onClose}>Back</button>
+          {/* autofocus: reflexive Enter must mean Back, never the destructive action */}
+          <button type="button" className="secondary" onClick={onClose} autoFocus>Back</button>
         </div>
       </div>
     </dialog>

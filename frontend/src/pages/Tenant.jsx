@@ -144,7 +144,7 @@ export default function Tenant() {
         )}
         <p>
           <Link to={`/tenants/${slug}/files`}>Extract files</Link> ·{" "}
-          <Link to="/metrics">Metrics</Link> ·{" "}
+          <Link to={`/metrics?tenant=${encodeURIComponent(slug)}`}>Metrics</Link> ·{" "}
           <small>contact: {tenant.contact_email || "—"}</small>
         </p>
       </div>
