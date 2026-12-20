@@ -3,6 +3,7 @@ import { UserButton } from "@clerk/clerk-react";
 import Tenants from "./pages/Tenants";
 import NewTenant from "./pages/NewTenant";
 import Tenant from "./pages/Tenant";
+import Files from "./pages/Files";
 
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
           <Route path="/" element={<Tenants />} />
           <Route path="/tenants/new" element={<NewTenant />} />
           <Route path="/tenants/:slug" element={<Tenant />} />
+          <Route path="/tenants/:slug/files" element={<Files />} />
           <Route
             path="*"
             element={

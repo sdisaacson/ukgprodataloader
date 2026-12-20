@@ -44,3 +44,13 @@ export class UnauthorizedError extends ApiError {
     super("session expired", 401);
   }
 }
+
+// Like apiFetch but returns the raw Response (for binary downloads).
+export async function apiFetchRaw(path) {
+  const options = { headers: {} };
+  if (tokenGetter) {
+    const token = await tokenGetter();
+    if (token) options.headers.Authorization = `Bearer ${token}`;
+  }
+  return fetch(path, options);
+}
