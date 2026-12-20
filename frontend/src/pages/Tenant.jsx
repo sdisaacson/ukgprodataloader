@@ -163,6 +163,10 @@ export default function Tenant() {
             onChange={(e) => setDates({ ...runDates, end: e.target.value })} />
         </label>
         <button type="submit" disabled={running}>Run</button>
+        {running && (
+          <button type="button" className="secondary"
+            onClick={() => setCancelOpen(true)}>Cancel run</button>
+        )}
         {running && <small>running since {status.started}</small>}
       </form>
 
