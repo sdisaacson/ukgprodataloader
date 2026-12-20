@@ -12,6 +12,7 @@ import anyio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
 
 from console import api, auth, config, extractfiles, routes
@@ -78,6 +79,14 @@ def create_app(
         return await auth.redirect_to_login(request, exc)
 
     app.add_exception_handler(auth.NotAuthenticated, not_authenticated_handler)
+
+    @app.exception_handler(RequestValidationError)
+    async def api_validation_handler(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api"):
+            first = exc.errors()[0] if exc.errors() else {}
+            msg = str(first.get("msg", "invalid request"))
+            return JSONResponse(status_code=422, content={"error": msg})
+        return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
