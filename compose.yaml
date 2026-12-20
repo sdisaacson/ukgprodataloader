@@ -53,9 +53,9 @@ services:
     # you do.
     # NOTE: nginx resolves "backend" once at startup. After recreating the
     # backend alone, restart this service too (`podman compose restart
-    # frontend`) or every proxied request 502s.
+    # frontend`) or every proxied request 50s.
     ports:
-      - "127.0.0.1:9034:80"
+      - "9034:80"
       # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:
       - backend
