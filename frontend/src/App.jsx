@@ -1,5 +1,5 @@
 import { Routes, Route, Link } from "react-router-dom";
-import { UserButton } from "@clerk/clerk-react";
+import { UserButton } from "@clerk/react";
 import Tenants from "./pages/Tenants";
 import NewTenant from "./pages/NewTenant";
 import Tenant from "./pages/Tenant";

@@ -1,6 +1,6 @@
 import { useEffect, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ClerkProvider, SignedIn, SignedOut, SignIn, useAuth } from "@clerk/clerk-react";
+import { ClerkProvider, Show, SignIn, useAuth } from "@clerk/react";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "./App";
@@ -28,12 +28,12 @@ if (!clerkPublishableKey) {
       <ClerkProvider publishableKey={clerkPublishableKey}>
         <AuthBridge />
         <BrowserRouter>
-          <SignedOut>
+          <Show when="signed-out">
             <SignIn signUpForceRedirectUrl="/" fallbackRedirectUrl="/" />
-          </SignedOut>
-          <SignedIn>
+          </Show>
+          <Show when="signed-in">
             <App />
-          </SignedIn>
+          </Show>
         </BrowserRouter>
       </ClerkProvider>
     </StrictMode>
