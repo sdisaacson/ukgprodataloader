@@ -21,8 +21,6 @@ services:
     image: ukg-console:latest
     init: true
     stop_grace_period: 30m  # a SIGTERM mid-run gets the full grace period
-    env_file:
-      - ./console/clerk.env
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
@@ -57,8 +55,7 @@ services:
     # backend alone, restart this service too (`podman compose restart
     # frontend`) or every proxied request 502s.
     ports:
-      - "127.0.0.1:8080:80"
-    env_file:
-      - ./console/clerk.env  # the entrypoint reads CLERK_PUBLISHABLE_KEY
+      - "127.0.0.1:9034:80"
+      # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:
       - backend
