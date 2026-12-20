@@ -7,10 +7,26 @@ import App from "./App";
 import { setTokenGetter } from "./api";
 import "./styles.css";
 
-// Bridges the React auth context into the plain apiFetch module.
+// Bridges the React auth context into the plain apiFetch module, and keeps
+// a __session cookie in sync for the cookie-gated surfaces the SPA can't
+// attach Bearer headers to (the marimo metrics iframe and its websocket).
 function AuthBridge() {
   const { getToken } = useAuth();
-  useEffect(() => { setTokenGetter(() => getToken()); }, [getToken]);
+  useEffect(() => {
+    setTokenGetter(() => getToken());
+
+    const syncSessionCookie = async () => {
+      try {
+        const token = await getToken();
+        if (token) document.cookie = `__session=${token}; path=/; samesite=lax`;
+      } catch {
+        // token unavailable (loading/sign-out): leave the cookie as-is
+      }
+    };
+    syncSessionCookie();
+    const id = setInterval(syncSessionCookie, 30000);
+    return () => clearInterval(id);
+  }, [getToken]);
   return null;
 }
 
