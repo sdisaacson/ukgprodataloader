@@ -2,6 +2,8 @@
 session (console/auth.py); errors are JSON `{"error": "<reason>"}` with 4xx
 status — the frontend's apiFetch renders the reason inline."""
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from pydantic import BaseModel
 
@@ -113,27 +115,32 @@ def tenant_cancel(request: Request, slug: str):
     return {"state": runner.read_status(registry.tenant_dir(_tenants_root(request), slug)).state}
 
 
+class TenantSettingsRequest(BaseModel):
+    display_name: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    client_id: str = ""
+    username: str = ""
+    password: str = ""
+    contact_email: str = ""
+
+
 @api_router.post("/tenants/{slug}/settings")
-def tenant_settings_update(
-    request: Request, slug: str, display_name: str = Form(default=""),
-    base_url: str = Form(default=""), api_key: str = Form(default=""),
-    client_id: str = Form(default=""), username: str = Form(default=""),
-    password: str = Form(default=""), contact_email: str = Form(default=""),
-):
+def tenant_settings_update(request: Request, slug: str, body: TenantSettingsRequest = TenantSettingsRequest()):
     tenant = _tenant_or_404(request, slug)
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
-    contact_email = contact_email.strip()
+    contact_email = body.contact_email.strip()
     if contact_email and "@" not in contact_email:
         raise HTTPException(status_code=422, detail={"error": "contact email must contain @"})
     try:
         secretsio.apply_settings_update(
-            tenant_dir, base_url=base_url, api_key=api_key,
-            client_id=client_id, username=username, password=password,
+            tenant_dir, base_url=body.base_url, api_key=body.api_key,
+            client_id=body.client_id, username=body.username, password=body.password,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail={"error": str(e)})
-    if display_name.strip():
-        _set_display_name(tenant_dir, display_name)
+    if body.display_name.strip():
+        _set_display_name(tenant_dir, body.display_name)
     registry.set_contact_email(tenant_dir, contact_email)
     return {"ok": True}
 
@@ -264,3 +271,52 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
         content=response.body if hasattr(response, "body") else b"",
         media_type="application/vnd.apache.arrow.file",
     )
+
+
+# --- settings (Task 3) ---
+
+from console.appsettings import TLS_MODES, AppSettings  # noqa: E402
+
+
+@api_router.get("/settings")
+def app_settings_get(request: Request):
+    s = appsettings.load_settings(_settings_file(request))
+    return {
+        "extracts_root": str(s.extracts_root),
+        "concurrency_cap": s.concurrency_cap,
+        "smtp_host": s.smtp_host,
+        "smtp_port": s.smtp_port,
+        "smtp_from": s.smtp_from,
+        "smtp_user": s.smtp_user,
+        "smtp_tls": s.smtp_tls,
+    }
+
+
+class AppSettingsRequest(BaseModel):
+    extracts_root: str = ""
+    concurrency_cap: int = 2
+    smtp_host: str = ""
+    smtp_port: int = 0
+    smtp_from: str = ""
+    smtp_user: str = ""
+    smtp_tls: str = "starttls"
+
+
+@api_router.post("/settings")
+def app_settings_update(request: Request, body: AppSettingsRequest = AppSettingsRequest()):
+    if not body.extracts_root.strip():
+        raise HTTPException(status_code=422, detail={"error": "extracts_root must be non-empty"})
+    if body.concurrency_cap < 1:
+        raise HTTPException(status_code=422, detail={"error": "concurrency_cap must be at least 1"})
+    if body.smtp_tls not in TLS_MODES:
+        raise HTTPException(status_code=422, detail={"error": "smtp_tls must be one of starttls, ssl, none"})
+    smtp_user = body.smtp_user.strip()
+    appsettings.save_settings(
+        _settings_file(request),
+        AppSettings(
+            extracts_root=Path(body.extracts_root), concurrency_cap=body.concurrency_cap,
+            smtp_host=body.smtp_host.strip(), smtp_port=body.smtp_port,
+            smtp_from=smtp_user, smtp_user=smtp_user, smtp_tls=body.smtp_tls,
+        ),
+    )
+    return {"ok": True}
