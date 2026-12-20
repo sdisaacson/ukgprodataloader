@@ -1,0 +1,18 @@
+{
+  // Resolve imports against the project's uv venv (fixes e.g. playwright in the editor).
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": [
+    "console",
+    "tests",
+    "scripts",
+    "*.py"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "data_extracts",
+    "graphify-out"
+  ]
+}
