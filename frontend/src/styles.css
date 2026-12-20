@@ -30,7 +30,8 @@ td{font-feature-settings:"tnum"}
 .chip.done{background:var(--patina);color:#fff}
 .chip.failed{background:#b91c1c;color:#fff}
 .chip.cancelled{background:var(--chalk);color:var(--slate)}
-.row{display:flex;flex-wrap:wrap;gap:0.75rem;align-items:flex-end}
+.row{display:flex;flex-direction:row;flex-wrap:wrap;gap:0.75rem;align-items:flex-end}
+form.row{flex-direction:row;max-width:none}
 .row form{max-width:none}
 .error{color:#b91c1c}
 .saved{color:var(--patina);font-weight:500}
