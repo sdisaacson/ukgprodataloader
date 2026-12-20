@@ -34,6 +34,19 @@ Sign in through the SPA at `http://127.0.0.1:5173/`. Everything except
 get `401 {"error": "unauthorized"}`. `npm run build` produces `frontend/dist`
 for static hosting.
 
+### Production (compose)
+
+```
+podman compose up -d --build    # or: docker compose up -d --build
+```
+
+Two containers on the host network: `frontend` (nginx: SPA on
+`127.0.0.1:80`, proxying `/api`, `/metrics` and `/files-static`) and
+`backend` (the console + pipeline; loopback-only, reached through the
+proxy). Clerk keys come from `console/clerk.env`. State (tenants, extracts)
+is bind-mounted from `console/` — see the header of `compose.yaml` for the
+mount list and the loopback/LAN note.
+
 ## Tenants
 
 Each tenant is a folder under `console/tenants/<slug>/`:

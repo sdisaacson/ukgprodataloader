@@ -127,4 +127,7 @@ Credentials come from the environment, never from files committed beside this do
 - Anything about the metrics/dashboard surface — `metrics_dashboard.py` is a separate marimo
   app, not part of the console's HTTP API.
 - The SPA itself (`frontend/`): build (`npm run build`), dev server (`npm run dev`, proxies
-  `/api`, `/metrics` and `/files-static` to :8000).
+  `/api`, `/metrics` and `/files-static` to :8000). Production is the two-container compose
+  (`podman compose up -d --build`): nginx serves the SPA on :80 and proxies `/api`,
+  `/metrics` and `/files-static` to the uvicorn backend; the nginx entrypoint templates the
+  SPA's `/config.js` from `CLERK_PUBLISHABLE_KEY`.

@@ -1,35 +1,54 @@
-# UKG Extracts Console — single-operator deployment.
+# UKG Extracts Console — two-container production deploy.
 #
-#   CONSOLE_PASSWORD=... podman compose up -d     (or: docker compose up -d)
+#   podman compose up -d --build     (or: docker compose up -d --build)
 #
-# The app inside listens on 0.0.0.0 (required for published ports); the
-# host-side publish below keeps it loopback-only. Widen "127.0.0.1:8000:8000"
-# deliberately if you want LAN access.
+#   frontend  nginx serving the built SPA (frontend/dist), proxying /api,
+#             /metrics and /files-static to the backend; signs nothing in.
+#   backend   the FastAPI console + pipeline (root Dockerfile), Clerk-gated.
+#
+# Clerk keys come from console/clerk.env (gitignored): CLERK_PUBLISHABLE_KEY
+# is templated into the SPA's /config.js by the frontend entrypoint;
+# CLERK_SECRET_KEY / CLERK_AUTHORIZED_PARTIES verify sessions at the backend.
+# For any non-localhost origin set CLERK_AUTHORIZED_PARTIES to that origin.
 #
 # State is bind-mounted at the same paths the app uses inside /app, so nothing
 # in the tenant configs needs rewriting: per-tenant bucket_url is regenerated
 # from extracts_root on every run start, and everything else is repo-relative.
 
 services:
-  console:
+  backend:
     build: .
     image: ukg-console:latest
     init: true
-    stop_grace_period: 30m
-    ports:
-      - "43252:8000"
+    stop_grace_period: 30m  # a SIGTERM mid-run gets the full grace period
+    env_file:
+      - ./console/clerk.env
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
-      # Pass at the shell or via an env file: CONSOLE_PASSWORD=... podman compose up -d
-      CONSOLE_PASSWORD: ${CONSOLE_PASSWORD:?set CONSOLE_PASSWORD in the environment}
+    expose:
+      - "8000"  # reached through the frontend proxy; publish 127.0.0.1:8000:8000 to debug
     volumes:
-      # :Z relabels for SELinux (Fedora enforces on user_home_t bind mounts —
-      # without it every page 500s with PermissionError).
+      # :Z relabels for SELinux (Fedora enforces on bind mounts — without it
+      # every gated request 500s with PermissionError).
       - ./console/tenants:/app/console/tenants:Z
       - ./console/extracts:/app/console/extracts:Z
-      # Optional: add settings.json only if the file exists on the host —
-      # mounting a missing path makes the engine create a directory there and
-      # the app crashes at boot. Absent file = built-in defaults, which are
-      # repo-relative (extracts at /app/console/extracts) and just work.
+      # Optional: mount settings.json / smtp.secrets.json only if the files
+      # exist on the host — mounting a missing path makes the engine create a
+      # directory there and the app crashes at boot. Absent files = built-in
+      # defaults (extracts at /app/console/extracts) and no saved SMTP secret.
       # - ./console/settings.json:/app/console/settings.json
+      # - ./console/smtp.secrets.json:/app/console/smtp.secrets.json
+
+  frontend:
+    build: ./frontend
+    image: ukg-console-frontend:latest
+    # Loopback-only, like the old single-container deploy — widen
+    # deliberately (e.g. "80:80") for LAN access, and set
+    # CLERK_AUTHORIZED_PARTIES to the visited origin when you do.
+    ports:
+      - "127.0.0.1:80:80"
+    env_file:
+      - ./console/clerk.env  # the entrypoint reads CLERK_PUBLISHABLE_KEY
+    depends_on:
+      - backend

@@ -27,5 +27,7 @@ ENV CONSOLE_HOST=0.0.0.0 \
     CONSOLE_PORT=8000
 EXPOSE 8000
 
-# The app refuses to boot without CONSOLE_PASSWORD or /app/console/.password.
+# The app refuses to boot without Clerk credentials in the environment
+# (CLERK_SECRET_KEY at minimum — see auth.boot_check); compose provides them
+# via console/clerk.env.
 CMD ["/app/.venv/bin/python", "-m", "console"]
