@@ -168,7 +168,8 @@ export default function Files() {
               <tbody key={table}>
                 <tr>
                   <td colSpan={2} style={{ paddingTop: "1.25rem", border: "none" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" }}>
+                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center",
+                      gap: "0.5rem", cursor: "pointer", color: "var(--ink)" }}>
                       <input type="checkbox" checked={selected.has(table)}
                         onChange={() => toggleTable(table)} />
                       <strong>{table}</strong>
