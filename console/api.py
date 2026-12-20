@@ -4,6 +4,7 @@ status — the frontend's apiFetch renders the reason inline."""
 
 import itertools
 import json
+import shutil
 from pathlib import Path
 
 import pyarrow as pa
@@ -72,15 +73,23 @@ class NewTenantRequest(BaseModel):
 
 @api_router.post("/tenants", status_code=201)
 def tenant_create(request: Request, body: NewTenantRequest = NewTenantRequest()):
+    # validate before create_tenant: a failed apply after a successful create
+    # would leave a tenant directory without settings
+    if not body.base_url.strip():
+        raise HTTPException(status_code=422, detail={"error": "base_url must be non-empty"})
     try:
         slug = registry.create_tenant(_tenants_root(request), body.display_name)
     except ValueError as e:
         raise HTTPException(status_code=422, detail={"error": str(e)})
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
-    secretsio.apply_settings_update(
-        tenant_dir, base_url=body.base_url, api_key=body.api_key,
-        client_id=body.client_id, username=body.username, password=body.password,
-    )
+    try:
+        secretsio.apply_settings_update(
+            tenant_dir, base_url=body.base_url, api_key=body.api_key,
+            client_id=body.client_id, username=body.username, password=body.password,
+        )
+    except ValueError as e:
+        shutil.rmtree(tenant_dir, ignore_errors=True)  # never orphan a half-made tenant
+        raise HTTPException(status_code=422, detail={"error": str(e)}) from None
     return {"slug": slug}
 
 

@@ -80,6 +80,14 @@ def test_tenant_create_via_api(client):
     assert r.status_code == 422 and "error" in r.json()
 
 
+def test_tenant_create_blank_base_url_is_422_and_materializes_nothing(client, tmp_path):
+    """Whitespace base_url must 422 JSON — never a 500 — and leave no orphan
+    tenant directory (validated before create, as the legacy form route did)."""
+    r = client.post("/api/tenants", json={"display_name": "Ok Name", "base_url": "   "})
+    assert r.status_code == 422 and "base_url" in r.json()["error"]
+    assert not (tmp_path / "tenants" / "ok-name").exists()
+
+
 def test_run_rejects_malformed_dates(client, tmp_path):
     """A bad date is a 422 JSON error, never a 500, and spawns no run
     (start_run validates dates before any state change)."""

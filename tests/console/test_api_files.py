@@ -95,6 +95,29 @@ def test_compress_start_and_double_post(client, tmp_path, monkeypatch):
     assert r.json() == {"error": "no-files"}
 
 
+def test_compress_double_post_while_in_flight_is_409(client, tmp_path, monkeypatch):
+    """Review focus: a double POST (double-click) must 409 compress-active,
+    not start two jobs. Holds the first job in flight across the second POST."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path, tables=("pay_register", "person_details"))
+    real = compress.encrypt_tables
+
+    def slow(*a, **k):
+        time.sleep(1.0)
+        return real(*a, **k)
+
+    monkeypatch.setattr(compress, "encrypt_tables", slow)
+    r = client.post("/api/tenants/retail-department/compress", json={"tables": ["pay_register"]})
+    assert r.status_code == 202
+    r = client.post("/api/tenants/retail-department/compress", json={"tables": ["person_details"]})
+    assert r.status_code == 409 and r.json() == {"error": "compress-active"}
+    _wait_compress(tmp_path)
+    # exactly one batch materialized
+    batches = list((tmp_path / "extracts" / "retail-department" / "encrypted").iterdir())
+    assert len(batches) == 1
+
+
 def test_compress_empty_selection(client, tmp_path):
     create_retail(client)
     _use_extracts_root(client, tmp_path)

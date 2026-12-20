@@ -13,6 +13,11 @@ console/tenants
 console/extracts
 console/.password
 console/settings.json
+# secrets — clerk.env holds CLERK_SECRET_KEY; smtp.secrets.json the saved SMTP
+# password. When a new secret path appears under console/, add it HERE too.
+console/clerk.env
+console/smtp.secrets.json
+console/*.secrets.json
 pipeline_metrics.sqlite*
 ukg_extracts
 data_extracts
