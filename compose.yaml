@@ -50,10 +50,11 @@ services:
     build: ./frontend
     image: ukg-console-frontend:latest
     # Loopback-only, like the old single-container deploy — widen
-    # deliberately (e.g. "80:80") for LAN access, and set
-    # CLERK_AUTHORIZED_PARTIES to the visited origin when you do.
+    # deliberately (e.g. "8080:80" without the 127.0.0.1 prefix) for LAN
+    # access, and set CLERK_AUTHORIZED_PARTIES to the visited origin when
+    # you do.
     ports:
-      - "127.0.0.1:80:80"
+      - "127.0.0.1:8080:80"
     env_file:
       - ./console/clerk.env  # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:

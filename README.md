@@ -41,7 +41,7 @@ podman compose up -d --build    # or: docker compose up -d --build
 ```
 
 Two containers on the host network: `frontend` (nginx: SPA on
-`127.0.0.1:80`, proxying `/api`, `/metrics` and `/files-static`) and
+`127.0.0.1:8080`, proxying `/api`, `/metrics` and `/files-static`) and
 `backend` (the console + pipeline; loopback-only, reached through the
 proxy). Clerk keys come from `console/clerk.env`. State (tenants, extracts)
 is bind-mounted from `console/` — see the header of `compose.yaml` for the
