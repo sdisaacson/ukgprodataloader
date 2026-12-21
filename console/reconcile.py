@@ -25,6 +25,7 @@ MANIFEST_NAME = "reconciliation.json"
 EMPLOYMENT = "employee_employment_details"
 PERSON = "person_details"
 JOB_HISTORY = "employee_job_history_details"
+COMPENSATION = "employee_compensation_details"
 PAY_REGISTER = "pay_register"
 DEDUCTIONS = "payroll_deductions_history"
 PAGE_TABLE = extractfiles.PAGE_TABLE  # company_pay_statements
@@ -42,6 +43,8 @@ CHECKS = (
      EMPLOYMENT, "employee_id", PERSON, "employee_id"),
     ("employment_details_vs_job_history_details",
      EMPLOYMENT, "employee_id", JOB_HISTORY, "employee_id"),
+    ("employment_details_vs_compensation_details",
+     EMPLOYMENT, "employee_id", COMPENSATION, "employee_id"),
 )
 
 
@@ -128,13 +131,170 @@ def build_reconciliation(tables_dir: Path) -> dict:
             "missing": missing,
             "ok": not missing and not only_a and not only_b,
         })
+    missing_values: set = set()
+    deductions_missing: set = set()
+    for c in checks:
+        missing_values.update(c["only_in_a_values"])
+        missing_values.update(c["only_in_b_values"])
+        if c["check"] == "employment_details_vs_payroll_deductions_history":
+            deductions_missing.update(c["only_in_a_values"])
+            deductions_missing.update(c["only_in_b_values"])
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "files": sorted(covered),
         "checks": checks,
+        "aid": _aid_index(tables_dir, files_by_table, missing_values,
+                          deductions_missing, errors),
         "errors": errors,
         "ok": all(c["ok"] for c in checks) and not errors,
     }
+
+
+def _iter_rows(tables_dir: Path, rel: str, errors: list):
+    """Stream one reference CSV as dicts; unreadable files land in errors."""
+    path = Path(tables_dir) / rel
+    try:
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            yield from csv.DictReader(fh)
+    except (OSError, csv.Error, UnicodeDecodeError) as exc:
+        errors.append(f"{rel}: {exc}")
+
+
+def _join_name(first, last):
+    return " ".join(x for x in (_norm(first), _norm(last)) if x)
+
+
+def _aid_index(tables_dir: Path, files_by_table: dict, missing_values: set,
+               deductions_missing: set, errors: list) -> dict:
+    """Resolve as many missing values as possible against the roster, person
+    and pay-register files so the exported workbook can show WHY a value is
+    off (name, status, hire/termination dates). Values nothing knows map to
+    None — a hard gap. Keyed by value; bounded by the missing count."""
+    if not missing_values:
+        return {}
+    emp_by_number, emp_by_id = {}, {}
+    for rel in files_by_table.get(EMPLOYMENT, []):
+        for row in _iter_rows(tables_dir, rel, errors):
+            eid = _norm(row.get("employee_id"))
+            num = _norm(row.get("employee_number"))
+            info = {
+                "source": EMPLOYMENT,
+                "employee_id": eid or "",
+                "employee_number": num or "",
+                "status": _norm(row.get("employee_status_code")) or "",
+                "hire_date": _norm(row.get("original_hire_date")) or "",
+                "termination_date": _norm(row.get("termination_date")) or "",
+                "name": "",
+            }
+            if num:
+                emp_by_number[num] = info
+            if eid:
+                emp_by_id[eid] = info
+    person_by_id = {}
+    for rel in files_by_table.get(PERSON, []):
+        for row in _iter_rows(tables_dir, rel, errors):
+            eid = _norm(row.get("employee_id"))
+            if eid:
+                person_by_id[eid] = {
+                    "employee_id": eid,
+                    "name": _join_name(row.get("first_name"), row.get("last_name")),
+                }
+    reg_by_number = {}
+    for rel in files_by_table.get(PAY_REGISTER, []):
+        for row in _iter_rows(tables_dir, rel, errors):
+            num = _norm(row.get("employee_number"))
+            if num and num not in reg_by_number:
+                reg_by_number[num] = {
+                    "source": PAY_REGISTER,
+                    "employee_id": _norm(row.get("employee_id")) or "",
+                    "employee_number": num,
+                    "name": _join_name(row.get("name_first"), row.get("name_last")),
+                }
+    aid: dict = {}
+    for value in sorted(missing_values):
+        info = emp_by_number.get(value) or emp_by_id.get(value) or reg_by_number.get(value)
+        if info:
+            info = dict(info)
+            person = person_by_id.get(info.get("employee_id"))
+            if person and not info.get("name"):
+                info["name"] = person["name"]
+            aid[value] = info
+        elif value in person_by_id:
+            aid[value] = {"source": PERSON, "employee_id": value,
+                          "name": person_by_id[value]["name"]}
+        else:
+            aid[value] = None
+    # deductions gaps gain pay-statement evidence: paid-in-range vs never paid
+    for value, f in _pay_statement_facts(
+            tables_dir, files_by_table, deductions_missing, errors).items():
+        if aid.get(value) is None:
+            aid[value] = {"source": "", "employee_id": "", "employee_number": value,
+                          "name": "", "status": "", "hire_date": "",
+                          "termination_date": ""}
+        aid[value].update(f)
+    return aid
+
+
+def _pay_statement_facts(tables_dir: Path, files_by_table: dict,
+                         values: set, errors: list) -> dict:
+    """Per employee number in `values`: the deduction lines from that
+    number's LATEST pay statement (code, description, employee amount, plus
+    the period total) — the evidence for why payroll deductions history has
+    nothing for them. Streams the .jsonl pages once; facts land only for the
+    deductions-affected numbers."""
+    if not values:
+        return {}
+    wanted = set(values)
+    last_record: dict = {}
+    for rel in files_by_table.get(PAGE_TABLE, []):
+        path = Path(tables_dir) / rel
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict):
+                        continue
+                    num = _norm(record.get("employeenumber"))
+                    if num not in wanted:
+                        continue
+                    paydate = str(_norm(record.get("paydate")) or "")
+                    if paydate >= str(last_record.get(num, {}).get("paydate", "")):
+                        record["paydate"] = paydate
+                        last_record[num] = record
+        except OSError as exc:
+            errors.append(f"{rel}: {exc}")
+
+    def fmt(value):
+        try:
+            return f"{float(value):g}"
+        except (TypeError, ValueError):
+            return str(value)
+
+    facts: dict = {}
+    for num in wanted:
+        record = last_record.get(num)
+        if record is None:
+            continue  # no pay statements at all: the blank says it
+        parts = []
+        total = record.get("deductionscurrent")
+        if total is not None:
+            parts.append(f"total {fmt(total)}")
+        for d in record.get("deductions") or []:
+            if not isinstance(d, dict):
+                continue
+            code = _norm(d.get("deductioncode")) or "?"
+            desc = _norm(d.get("deductiondescription")) or ""
+            parts.append(f"{code} {desc}: {fmt(d.get('employeeamount'))}".strip())
+        facts[num] = {
+            "statement_deductions": "; ".join(parts) if parts
+            else "no deduction lines on statement",
+        }
+    return facts
 
 
 def reconciliation_path(tables_dir: Path) -> Path:

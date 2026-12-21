@@ -34,9 +34,15 @@ def _jsonl(path, numbers):
 def tables(tmp_path):
     td = tmp_path / "extracts" / "slug" / "data_extracts" / "ukg_extracts"
     _csv(td / "employee_employment_details" / "employee_employment_details.csv",
-         ["employee_id", "employee_number"], [["e1", "100"], ["e2", "101"]])
-    _csv(td / "person_details" / "person_details.csv", ["employee_id"], [["e1"], ["e2"]])
+         ["employee_id", "employee_number", "employee_status_code",
+          "original_hire_date", "termination_date"],
+         [["e1", "100", "A", "2020-01-01", ""], ["e2", "101", "T", "2019-05-01", "2024-06-30"]])
+    _csv(td / "person_details" / "person_details.csv",
+         ["employee_id", "first_name", "last_name"],
+         [["e1", "Ann", "Lee"], ["e2", "Bob", "Ng"]])
     _csv(td / "employee_job_history_details" / "employee_job_history_details.csv",
+         ["employee_id"], [["e1"], ["e2"]])
+    _csv(td / "employee_compensation_details" / "employee_compensation_details.csv",
          ["employee_id"], [["e1"], ["e2"]])
     _csv(td / "pay_register" / "pay_register.csv", ["employee_number"], [["100"], ["101"]])
     _csv(td / "payroll_deductions_history" / "payroll_deductions_history.csv",
@@ -59,6 +65,7 @@ def test_clean_export_reconciles_in_both_directions(tables):
         "employment_details_vs_payroll_deductions_history",
         "employment_details_vs_person_details",
         "employment_details_vs_job_history_details",
+        "employment_details_vs_compensation_details",
     }
     ps = c["pay_statements_vs_employment_details"]
     assert (ps["a_count"], ps["b_count"], ps["matched"]) == (2, 2, 2)
@@ -94,7 +101,53 @@ def test_all_missing_values_are_listed_not_capped(tables):
         "901", "902", "903", "904", "905", "906", "999"]
 
 
-def test_employee_id_tier_compared_to_person_and_job_history(tables):
+def test_aid_resolves_missing_values_from_reference_files(tables):
+    _jsonl(tables / "company_pay_statements" / "cps.p2.jsonl",
+           ["101", "777", "999"])
+    # pay_register knows 777 → e9 even though no employment record exists
+    _csv(tables / "pay_register" / "pay_register.csv",
+         ["employee_number", "employee_id", "name_first", "name_last"],
+         [["100", "e1", "Ann", "Lee"], ["777", "e9", "Cara", "Zed"]])
+    report = reconcile.build_reconciliation(tables)
+    aid = report["aid"]
+    assert aid["777"]["employee_id"] == "e9"
+    assert aid["777"]["source"] == "pay_register"
+    assert aid["777"]["name"] == "Cara Zed"
+    assert aid["999"] is None  # unknown everywhere: still a hard gap
+    assert aid["101"]["employee_id"] == "e2"
+    assert aid["101"]["status"] == "T" and aid["101"]["termination_date"] == "2024-06-30"
+    assert aid["101"]["name"] == "Bob Ng"  # employment resolves, person adds the name
+
+
+def test_deduction_gaps_gain_pay_statement_facts(tables):
+    # 101 is on the roster but absent from deductions; its latest pay
+    # statement shows what WAS deducted, which explains the gap
+    stmt = tables / "company_pay_statements" / "cps.p3.jsonl"
+    stmt.parent.mkdir(parents=True, exist_ok=True)
+    stmt.write_text(
+        json.dumps({"employeenumber": "101", "paydate": "2026-01-01",
+                    "deductions": [{"deductioncode": "OLD",
+                                    "deductiondescription": "Old plan",
+                                    "employeeamount": 1.0}]}) + "\n" +
+        json.dumps({"employeenumber": "101", "paydate": "2026-02-01",
+                    "deductionscurrent": 42.5,
+                    "deductions": [
+                        {"deductioncode": "MED",
+                         "deductiondescription": "Medical",
+                         "employeeamount": 40.0},
+                        {"deductioncode": "TAX",
+                         "deductiondescription": "Tax",
+                         "employeeamount": 2.5}]}) + "\n",
+        encoding="utf-8")
+    _csv(tables / "payroll_deductions_history" / "payroll_deductions_history.csv",
+         ["employee_number"], [["100"]])
+    d = reconcile.build_reconciliation(tables)["aid"]["101"]["statement_deductions"]
+    assert "total 42.5" in d
+    assert "MED Medical: 40" in d and "TAX Tax: 2.5" in d
+    assert "OLD" not in d  # only the latest statement counts
+
+
+def test_employee_id_tier_compared_to_person_job_and_compensation(tables):
     _csv(tables / "person_details" / "person_details.csv", ["employee_id"], [["e1"]])
     report = reconcile.build_reconciliation(tables)
     c = _checks(report)
@@ -103,6 +156,18 @@ def test_employee_id_tier_compared_to_person_and_job_history(tables):
     assert person["only_in_a"] == 1 and person["only_in_b"] == 0
     assert person["ok"] is False
     assert c["employment_details_vs_job_history_details"]["ok"] is True
+    # compensation joins on employee_id too; fixture matches the roster
+    comp = c["employment_details_vs_compensation_details"]
+    assert comp["matched"] == 2 and comp["ok"] is True
+
+
+def test_compensation_gap_reported_both_directions(tables):
+    _csv(tables / "employee_compensation_details" /
+         "employee_compensation_details.csv", ["employee_id"], [["e1"]])
+    report = reconcile.build_reconciliation(tables)
+    comp = _checks(report)["employment_details_vs_compensation_details"]
+    assert comp["only_in_a"] == 1 and comp["only_in_b"] == 0
+    assert comp["ok"] is False
 
 
 def test_missing_table_file_fails_its_check(tables):
