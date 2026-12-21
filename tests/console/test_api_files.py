@@ -389,7 +389,7 @@ def test_reconciliation_trigger_computes_in_background(client, tmp_path):
             break
         time.sleep(0.05)
     report = client.get("/api/tenants/retail-department").json()["reconciliation"]
-    assert report is not None and len(report["checks"]) == 5
+    assert report is not None and len(report["checks"]) == 6
     assert report["ok"] is False  # roster table missing from this seed
 
 
