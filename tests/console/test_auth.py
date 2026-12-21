@@ -161,3 +161,50 @@ def test_boot_check(monkeypatch, clerk_env):
     monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError):
         auth.boot_check()
+
+
+def _request_with_cookie_header(raw: bytes) -> StarletteRequest:
+    return StarletteRequest(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/metrics/",
+            "query_string": b"",
+            "headers": [(b"cookie", raw)],
+        }
+    )
+
+
+def test_session_credential_prefers_bare_cookie_over_suffixed_stale():
+    # Chrome orders same-path cookies by creation time, so a stale Clerk
+    # multi-tab cookie (__session_<tab>) can precede the bare __session the
+    # SPA keeps fresh. The SDK takes the FIRST __session* it sees, which
+    # verifies the stale tab token and 401s a signed-in user. The console
+    # must therefore pin the exact __session cookie into an Authorization
+    # header before handing the request to the SDK.
+    request = _request_with_cookie_header(
+        b"__session_tab1=stale-token; __session=fresh-token; __client_uat=1"
+    )
+    out = auth._session_credential_request(request)
+    assert out.headers["authorization"] == "Bearer fresh-token"
+
+
+def test_session_credential_keeps_existing_bearer():
+    request = StarletteRequest(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/metrics/",
+            "query_string": b"",
+            "headers": [
+                (b"authorization", b"bearer existing"),
+                (b"cookie", b"__session=cookie-token"),
+            ],
+        }
+    )
+    assert auth._session_credential_request(request) is request
+
+
+def test_session_credential_passthrough_without_cookie():
+    request = _request_with_cookie_header(b"__client_uat=1")
+    assert auth._session_credential_request(request) is request

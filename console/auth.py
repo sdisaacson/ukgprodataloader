@@ -61,12 +61,38 @@ def clerk_sdk() -> Clerk:
     return _sdk
 
 
+def _session_credential_request(request: Request) -> Request:
+    """Pin the exact __session cookie as the request's credential.
+
+    Chrome orders same-path cookies by creation time, so a stale Clerk
+    multi-tab cookie (__session_<tab>) can precede the fresh bare __session
+    that AuthBridge keeps updated; clerk_backend_api's extractor grabs the
+    FIRST __session* it parses and would verify the stale tab token, 401ing
+    a signed-in user. Without an Authorization header, re-issue the request
+    with one built from the bare __session cookie (dropping the cookie
+    header from the verification copy); with a header — or no cookie — the
+    request passes through untouched.
+    """
+    if "authorization" in request.headers:
+        return request
+    token = request.cookies.get("__session")
+    if not token:
+        return request
+    headers = [
+        (name, value)
+        for name, value in request.headers.raw
+        if name != b"cookie"
+    ]
+    headers.append((b"authorization", b"Bearer " + token.encode("latin-1")))
+    return Request({**request.scope, "headers": headers})
+
+
 def _authenticate(request: Request):
     """Verify the session token on the request; local RS256 when CLERK_JWT_KEY
     is set, JWKS-with-caching otherwise."""
     cfg = clerk_config()
     return authenticate_request(
-        request,
+        _session_credential_request(request),
         AuthenticateRequestOptions(
             secret_key=cfg["secret_key"],
             jwt_key=cfg["jwt_key"],
