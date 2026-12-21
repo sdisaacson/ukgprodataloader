@@ -55,7 +55,9 @@ services:
     # backend alone, restart this service too (`podman compose restart
     # frontend`) or every proxied request 50s.
     ports:
-      - "9034:80"
+      # host port is per-deployment: archiving binds the default 9034; a
+      # second Coolify app from this repo sets CONSOLE_PORT (e.g. 9035)
+      - "${CONSOLE_PORT:-9034}:80"
       # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:
       - backend
