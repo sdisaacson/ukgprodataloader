@@ -15,7 +15,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, runner, secretsio
+from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, runner, secretsio, sftpupload
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
 
@@ -117,6 +117,8 @@ def tenant_detail(request: Request, slug: str):
         "milestones": milestones,
         "row_counts": _tenant_row_counts(request, slug),
         "reconciliation": _tenant_reconciliation(request, slug),
+        "sftp": _tenant_sftp(tenant_dir),
+        "sftp_upload": sftpupload.read_state(tenant_dir),
         "secrets_set": {name: f"UKG_{name.upper()}" in secrets
                         for name in ("api_key", "client_id", "username", "password")},
     }
@@ -194,6 +196,109 @@ def trigger_reconciliation(request: Request, slug: str):
             args=(_extracts_root(request), slug),
             daemon=True,
             name=f"reconcile-{slug}",
+        ).start()
+    return {"ok": True, "running": True}
+
+
+class SftpSettingsRequest(BaseModel):
+    url: str = ""
+    username: str = ""
+    password: str = ""  # blank keeps the stored secret
+    key: str = ""  # blank keeps the stored secret
+    key_name: str = ""  # display-only filename for the saved key
+
+
+def _tenant_sftp(tenant_dir: Path) -> dict:
+    secrets = secretsio.read_secrets(tenant_dir)
+    return {
+        "url": secrets.get("SFTP_URL", ""),
+        "username": secrets.get("SFTP_USERNAME", ""),
+        "password_set": bool(secrets.get("SFTP_PASSWORD")),
+        "key_set": bool(secrets.get("SFTP_KEY")),
+        "key_name": secrets.get("SFTP_KEY_NAME", ""),
+    }
+
+
+@api_router.post("/tenants/{slug}/sftp")
+def tenant_sftp_update(request: Request, slug: str, body: SftpSettingsRequest):
+    tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
+    _tenant_or_404(request, slug)
+    if not body.url.strip() or not body.username.strip():
+        raise HTTPException(status_code=422, detail={"error": "sftp url and username are required"})
+    values: dict[str, str] = {"SFTP_URL": body.url.strip(), "SFTP_USERNAME": body.username.strip()}
+    if body.password:
+        values["SFTP_PASSWORD"] = body.password
+    if body.key:
+        values["SFTP_KEY"] = body.key
+        values["SFTP_KEY_NAME"] = body.key_name.strip()
+    secretsio.write_secrets(tenant_dir, values)
+    return {"ok": True}
+
+
+SFTP_UPLOADING: set[str] = set()
+
+NOT_EXPORTED = "Nothing has been exported yet — run an extract before uploading."
+
+
+def _sftp_worker(tenant_dir: Path, batch: tuple[Path, list] | None) -> None:
+    try:
+        secrets = secretsio.read_secrets(tenant_dir)  # secrets stay out of logs
+        if batch is None:
+            sftpupload.wait_and_send(
+                tenant_dir, secrets.get("SFTP_URL", ""),
+                secrets.get("SFTP_USERNAME", ""), secrets.get("SFTP_PASSWORD", ""),
+                secrets.get("SFTP_KEY"))
+        else:
+            batch_dir, _zips = batch
+            sftpupload.send_zips(sorted(batch_dir.glob("*.zip")), tenant_dir,
+                                 secrets.get("SFTP_URL", ""),
+                                 secrets.get("SFTP_USERNAME", ""),
+                                 secrets.get("SFTP_PASSWORD", ""),
+                                 secrets.get("SFTP_KEY"))
+    except Exception:
+        pass  # send/wait helpers record failures in the state file
+    finally:
+        SFTP_UPLOADING.discard(tenant_dir.name)
+
+
+@api_router.post("/tenants/{slug}/sftp/upload", status_code=202)
+def trigger_sftp_upload(request: Request, slug: str):
+    """Deliver the tenant's exports over SFTP: start the compress job
+    (AES-256 zips per table, passphrase emailed to the contact — the Extract
+    Files flow), then upload the resulting .zip archives in the background."""
+    tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
+    _tenant_or_404(request, slug)
+    sftp = _tenant_sftp(tenant_dir)
+    if not sftp["url"]:
+        raise HTTPException(status_code=422, detail={"error": "sftp is not configured for this tenant"})
+    settings = appsettings.load_settings(_settings_file(request))
+    tables_dir = extractfiles.extract_tables_dir(settings.extracts_root, slug)
+    tables = sorted({e["table"] for e in extractfiles.discover_files(tables_dir)})
+    batch = None
+    if not tables:
+        # no plaintext extracts (archived-and-deleted, or from another box):
+        # deliver the newest existing encrypted batch instead
+        batch = sftpupload.latest_batch(settings.extracts_root, slug)
+        if batch is None:
+            raise HTTPException(status_code=409, detail={"error": NOT_EXPORTED})
+    else:
+        try:
+            compress.start_compress(
+                tenants_root=_tenants_root(request), slug=slug,
+                extracts_root=settings.extracts_root, tables=tables,
+                settings_loader=lambda: appsettings.load_settings(_settings_file(request)),
+                contact_loader=lambda: registry.get_tenant(_tenants_root(request), slug).contact_email,
+                smtp_password_loader=lambda: appsettings.load_smtp_password(_settings_file(request)))
+        except compress.CompressError as e:
+            code = 422 if e.reason in ("no-tables", "no-files") else 409
+            raise HTTPException(status_code=code, detail={"error": e.reason})
+    if slug not in SFTP_UPLOADING:
+        SFTP_UPLOADING.add(slug)
+        threading.Thread(
+            target=_sftp_worker,
+            args=(tenant_dir, batch),
+            daemon=True,
+            name=f"sftp-{slug}",
         ).start()
     return {"ok": True, "running": True}
 
@@ -421,8 +526,13 @@ def tenant_files_api(request: Request, slug: str):
                 "archives": archives,
             })
     settings = appsettings.load_settings(_settings_file(request))
+    sftp_state = sftpupload.read_state(registry.tenant_dir(_tenants_root(request), slug))
+    files = extractfiles.discover_files(tables_dir)
+    if (sftp_state or {}).get("state") == "done":
+        files = []  # delivered: the encrypted archives replace the raw listing
     return {
-        "files": extractfiles.discover_files(tables_dir),
+        "files": files,
+        "sftp_upload": sftp_state,
         "batches": batches,
         "compress": {
             "state": status.state, "batch_id": status.batch_id, "tables": status.tables,
