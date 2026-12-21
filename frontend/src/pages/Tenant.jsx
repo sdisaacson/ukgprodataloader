@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { apiFetch, UnauthorizedError } from "../api";
 import StatusChip from "../components/StatusChip";
 import Confirm from "../components/Confirm";
+import * as XLSX from "xlsx";
 
 const SECRET_FIELDS = [
   ["api_key", "API key"],
@@ -116,6 +117,132 @@ const CHECK_LABELS = {
   employment_details_vs_payroll_deductions_history: "Employment Details ↔ Payroll Deductions History",
   employment_details_vs_person_details: "Employment Details ↔ Person Details (employee_id)",
   employment_details_vs_job_history_details: "Employment Details ↔ Job History (employee_id)",
+  employment_details_vs_compensation_details: "Employment Details ↔ Compensation (employee_id)",
+};
+
+// Export the reconciliation as a real .xls workbook (SheetJS, BIFF8):
+// a Summary sheet with the checks table, and one row per missing value in
+// a Missing values sheet — long lists stay filterable instead of crammed
+// into merged cells.
+function exportReconciliationXls(slug, report) {
+  const adviceFor = (c, side) => (
+    CHECK_ADVICE[c.check] && c[`only_in_${side}`] > 0
+      ? CHECK_ADVICE[c.check][side] : "");
+  const checks = report.checks.map((c) => ({
+    check: CHECK_LABELS[c.check] || c.check,
+    compared: `${c.a_label} ↔ ${c.b_label}`,
+    a: c.a_count, b: c.b_count, matched: c.matched,
+    missA: c.only_in_a, missB: c.only_in_b,
+    missingFiles: c.missing.join(", "),
+    status: c.ok ? "OK" : "GAPS",
+  }));
+  const summary = [
+    [`Reconciliation report — ${slug}`],
+    [report.ok
+      ? "OK — every employee number and employee_id reconciles across the exported files."
+      : "GAPS FOUND — see the Checks table below and the Missing values sheet."],
+    [`generated ${report.generated_at}`],
+    ...(report.errors.length
+      ? [[`⚠ ${report.errors.length} file(s) could not be read fully`]] : []),
+    [],
+    ["Check", "Compared", "Unique left", "Unique right", "Matched",
+      "Missing on left", "Missing on right", "Missing files", "Status",
+      "Advice — missing on left", "Advice — missing on right"],
+    ...checks.map((c, i) => {
+      const raw = report.checks[i];
+      return [c.check, c.compared, c.a, c.b, c.matched,
+        c.missA, c.missB, c.missingFiles, c.status,
+        adviceFor(raw, "a"), adviceFor(raw, "b")];
+    }),
+  ];
+  // one diagnostic sheet per problematic check: every missing value joined
+  // against what the roster/person/pay-register files know about that person
+  const SHEET_NAMES = {
+    pay_statements_vs_employment_details: "PayStmt vs Employment",
+    employment_details_vs_pay_register: "Employment vs PayRegister",
+    employment_details_vs_payroll_deductions_history: "Employment vs Deductions",
+    employment_details_vs_person_details: "Employment vs Person",
+    employment_details_vs_job_history_details: "Employment vs JobHistory",
+    employment_details_vs_compensation_details: "Employment vs Compensation",
+  };
+  const aid = report.aid || {};
+  const baseHeader = ["Check", "Side", "Value", "Found in", "Employee id",
+    "Employee number", "Name", "Status", "Hire date", "Termination date"];
+  const DEDUCTIONS_CHECK = "employment_details_vs_payroll_deductions_history";
+  const headerFor = (check) => check === DEDUCTIONS_CHECK
+    ? [...baseHeader, "Deductions on last pay statement"]
+    : baseHeader;
+  const aidRow = (check, label, side, v) => {
+    const info = aid[v];
+    const row = [label, side, v,
+      info ? info.source : "not found in any file",
+      info?.employee_id || "", info?.employee_number || "",
+      info?.name || "", info?.status || "",
+      info?.hire_date || "", info?.termination_date || ""];
+    if (check === DEDUCTIONS_CHECK) {
+      row.push(info?.statement_deductions ?? "");
+    }
+    return row;
+  };
+  const wb = XLSX.utils.book_new();
+  const s1 = XLSX.utils.aoa_to_sheet(summary);
+  s1["!cols"] = [{ wch: 46 }, { wch: 55 }, { wch: 12 }, { wch: 12 },
+    { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 30 }, { wch: 8 },
+    { wch: 70 }, { wch: 70 }];
+  XLSX.utils.book_append_sheet(wb, s1, "Summary");
+  for (const c of report.checks) {
+    if (c.ok) continue;
+    const label = CHECK_LABELS[c.check] || c.check;
+    const valueRows = [];
+    for (const v of c.only_in_a_values || c.only_in_a_sample || []) {
+      valueRows.push(aidRow(c.check, label, "left — not in right", v));
+    }
+    for (const v of c.only_in_b_values || c.only_in_b_sample || []) {
+      valueRows.push(aidRow(c.check, label, "right — not in left", v));
+    }
+    const advice = CHECK_ADVICE[c.check];
+    const extra = [];
+    if (advice) {
+      if (c.only_in_a > 0) extra.push([], ["💡 Missing on left:", advice.a]);
+      if (c.only_in_b > 0) extra.push([], ["💡 Missing on right:", advice.b]);
+    }
+    const ws = XLSX.utils.aoa_to_sheet([headerFor(c.check), ...valueRows, ...extra]);
+    ws["!cols"] = [{ wch: 34 }, { wch: 20 }, { wch: 14 }, { wch: 28 },
+      { wch: 12 }, { wch: 15 }, { wch: 20 }, { wch: 8 }, { wch: 12 }, { wch: 14 }];
+    if (c.check === DEDUCTIONS_CHECK) ws["!cols"].push({ wch: 70 });
+    XLSX.utils.book_append_sheet(wb, ws, SHEET_NAMES[c.check] || c.check.slice(0, 28));
+  }
+  XLSX.writeFile(wb, `reconciliation-${slug}-${report.generated_at.slice(0, 10)}.xls`,
+    { bookType: "biff8" });
+}
+
+// Why each gap direction happens, in UKG payroll terms — shown in the card
+// whenever a check reports values missing on that side.
+const CHECK_ADVICE = {
+  pay_statements_vs_employment_details: {
+    a: "These employee numbers were paid in the pay statements but have no Employment Details record. Typical causes: terminated or offboarded employees who still received pay, adjustment or void statements issued under an old employee number, or the employment export covering a different company or date window than the payroll export.",
+    b: "These employees are on the Employment Details roster but have no pay statement in the export. Most often this is normal: employees who were simply not paid in the exported date range — inactive, terminated, on unpaid leave, or hired after the period. Investigate only if you expected pay for them in this window.",
+  },
+  employment_details_vs_pay_register: {
+    a: "On the roster with no Pay Register rows: no checks were issued for them in the exported period. Usually inactive or terminated staff, unpaid leave, or a date range that excludes their pay dates. Normal for partial ranges.",
+    b: "Pay Register rows for employee numbers not on the roster — often zero-amount adjustment or void check records for employees no longer employed, or pay issued after a termination. These rows are genuine payroll history; verify against UKG before treating them as export errors.",
+  },
+  employment_details_vs_payroll_deductions_history: {
+    a: "Roster employees with no deduction records at all. This is expected — anyone without benefits, garnishments, or voluntary deductions never appears in this table, so a large count here is normal, not a gap.",
+    b: "Deduction records for employee numbers missing from the roster. Common causes: benefit or COBRA continuations still being deducted for former employees, or deduction history predating the employment export window. Confirm in UKG whether these deductions should still be active.",
+  },
+  employment_details_vs_person_details: {
+    a: "Employment records with no matching Person Details row — an employment without a person is a source-data integrity gap. Check whether the person export covered the full employee set for this range.",
+    b: "Person records with no employment — typically former employees whose demographic record outlives their employment record. Normal unless current employees are affected.",
+  },
+  employment_details_vs_job_history_details: {
+    a: "Employment records with no Job History rows — every employment should carry at least one job. Suspect an incomplete export window or a very recent hire whose job row falls outside the range.",
+    b: "Job history for employees not on the roster — job history survives termination, so offboarded employees appear here. Normal unless the count looks large relative to your headcount changes.",
+  },
+  employment_details_vs_compensation_details: {
+    a: "Employment records with no compensation row — the employee has no pay rate on file in this export. Causes: hired or terminated outside the compensation export window, or compensation never loaded for them in UKG. Current employees missing compensation is a real problem.",
+    b: "Compensation records for employees not on the roster — compensation survives termination, so offboarded employees keep their rate history. Normal unless current employees are affected.",
+  },
 };
 
 function ReconciliationCard({ slug, report, load }) {
@@ -170,7 +297,10 @@ function ReconciliationCard({ slug, report, load }) {
                       {CHECK_LABELS[c.check] || c.check}
                       <br /><small>{c.a_label} ↔ {c.b_label}</small>
                       {c.missing.length > 0 && (
-                        <><br /><small>missing files: {c.missing.join(", ")}</small></>
+                        <><br /><small>missing files: {c.missing.join(", ")}</small>
+                        <br /><small>💡 Re-run the pipeline with those tables
+                          selected, then re-run this reconciliation — the gaps
+                          cannot be judged without their files.</small></>
                       )}
                     </td>
                     <td>{c.matched.toLocaleString()}</td>
@@ -180,12 +310,18 @@ function ReconciliationCard({ slug, report, load }) {
                         <> <small style={{ wordBreak: "break-all" }}>
                           {(c.only_in_a_values || c.only_in_a_sample).join(", ")}</small></>
                       )}
+                      {c.only_in_a > 0 && CHECK_ADVICE[c.check] && (
+                        <><br /><small>💡 {CHECK_ADVICE[c.check].a}</small></>
+                      )}
                     </td>
                     <td>
                       {c.only_in_b.toLocaleString()}
                       {(c.only_in_b_values || c.only_in_b_sample || []).length > 0 && (
                         <> <small style={{ wordBreak: "break-all" }}>
                           {(c.only_in_b_values || c.only_in_b_sample).join(", ")}</small></>
+                      )}
+                      {c.only_in_b > 0 && CHECK_ADVICE[c.check] && (
+                        <><br /><small>💡 {CHECK_ADVICE[c.check].b}</small></>
                       )}
                     </td>
                     <td>{c.ok ? "✅" : "❌"}</td>
@@ -201,6 +337,16 @@ function ReconciliationCard({ slug, report, load }) {
               {" · "}
               <button type="button" onClick={run} disabled={waiting}>
                 {waiting ? "Reconciling…" : "Re-run reconciliation"}
+              </button>
+              {" · "}
+              <button type="button" onClick={() => {
+                try {
+                  exportReconciliationXls(slug, report);
+                } catch (e) {
+                  setError(`Export failed: ${e.message}`);
+                }
+              }}>
+                Export .xls
               </button>
             </small>
             {error && <p><small>{error}</small></p>}
