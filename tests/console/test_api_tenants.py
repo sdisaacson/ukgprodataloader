@@ -66,7 +66,7 @@ def test_tenant_detail_shape(client, tmp_path):
     create_retail(client)
     d = client.get("/api/tenants/retail-department").json()
     assert set(d) == {"slug", "display_name", "contact_email", "base_url",
-                      "status", "milestones", "row_counts", "reconciliation", "secrets_set"}
+                      "status", "milestones", "row_counts", "reconciliation", "sftp", "sftp_upload", "secrets_set"}
     assert d["base_url"] == "https://servicet.ultipro.com"
     assert d["status"]["state"] == "idle"
     assert d["secrets_set"] == {"api_key": True, "client_id": True,
