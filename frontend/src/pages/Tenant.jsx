@@ -225,6 +225,11 @@ export default function Tenant() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [runDates, setRunDates] = useState({ start: isoDay(-30), end: isoDay(0) });
+  const [sftpKey, setSftpKey] = useState("");
+  const [sftpKeyName, setSftpKeyName] = useState("");
+  const [sftpSaved, setSftpSaved] = useState(false);
+  const [sftpBusy, setSftpBusy] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const dialogOpen = runOpen || cancelOpen;
   const pollRef = useRef(null);
 
@@ -245,6 +250,13 @@ export default function Tenant() {
     pollRef.current = setInterval(load, 5000);
     return () => clearInterval(pollRef.current);
   }, [tenant?.status.state, dialogOpen, load]);
+
+  // follow a background SFTP upload until it finishes
+  useEffect(() => {
+    if (tenant?.sftp_upload?.state !== "running") return;
+    const id = setInterval(load, 3000);
+    return () => clearInterval(id);
+  }, [tenant?.sftp_upload?.state, load]);
 
   // prefill the dates with the last run's range once known
   useEffect(() => {
@@ -305,6 +317,41 @@ export default function Tenant() {
       setError(e.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveSftp(event) {
+    event.preventDefault();
+    setSftpBusy(true);
+    setSftpSaved(false);
+    setError("");
+    const body = Object.fromEntries(new FormData(event.target).entries());
+    body.key = sftpKey;
+    body.key_name = sftpKeyName;
+    try {
+      await apiFetch(`/api/tenants/${slug}/sftp`, { method: "POST", body });
+      setSftpSaved(true);
+      setSftpKey("");
+      setSftpKeyName("");
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSftpBusy(false);
+    }
+  }
+
+  async function uploadSftp() {
+    setSftpBusy(true);
+    try {
+      await apiFetch(`/api/tenants/${slug}/sftp/upload`, { method: "POST", body: {} });
+      setUploadOpen(false);
+      await load();
+    } catch (e) {
+      setError(e.message);
+      setUploadOpen(false);
+    } finally {
+      setSftpBusy(false);
     }
   }
 
@@ -391,6 +438,53 @@ export default function Tenant() {
           </div>
         </form>
       </details>
+
+      <h2>SFTP</h2>
+      <details>
+        <summary>SFTP destination and upload{tenant.sftp?.url ? " — configured" : ""}</summary>
+        <form onSubmit={saveSftp}>
+          <label>SFTP URL <input name="url" defaultValue={tenant.sftp?.url || ""}
+            placeholder="sftp://host:22/path" /></label>
+          <label>Username <input name="username" defaultValue={tenant.sftp?.username || ""} /></label>
+          <label>Password <input name="password" type="password" autoComplete="off"
+            placeholder={tenant.sftp?.password_set ? "saved · leave blank to keep" : ""} /></label>
+          <label>
+            {tenant.sftp?.key_set
+              ? `SSH key file — saved${tenant.sftp?.key_name ? `: ${tenant.sftp.key_name}` : ""}; choose a file only to replace it`
+              : "SSH key file (optional)"}{" "}
+            <input type="file" onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) { f.text().then(setSftpKey); setSftpKeyName(f.name); }
+              else { setSftpKey(""); setSftpKeyName(""); }
+            }} />
+          </label>
+          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+            <button type="submit" disabled={sftpBusy}>Save SFTP</button>
+            {sftpSaved && <span className="saved">SFTP settings saved.</span>}
+            <button type="button" className="secondary"
+              disabled={sftpBusy || !tenant.sftp?.url || running
+                || tenant.sftp_upload?.state === "running"}
+              onClick={() => setUploadOpen(true)}>
+              {tenant.sftp_upload?.state === "running" ? "Uploading…" : "Upload exports…"}
+            </button>
+          </div>
+        </form>
+        {tenant.sftp_upload && (
+          <p><small>
+            last upload: {tenant.sftp_upload.state}
+            {tenant.sftp_upload.files?.length > 0 && <> · {tenant.sftp_upload.files.join(", ")}</>}
+            {tenant.sftp_upload.error && <span className="error"> · {tenant.sftp_upload.error}</span>}
+          </small></p>
+        )}
+      </details>
+
+      <Confirm open={uploadOpen} onClose={() => setUploadOpen(false)} busy={sftpBusy}
+        onConfirm={uploadSftp} confirmLabel="Upload">
+        <p>Upload the exported files to <strong>{tenant.sftp?.url}</strong>?</p>
+        <p>Each table is zipped with AES-256 encryption and the passphrase is
+          emailed to the tenant contact — only the .zip archives are uploaded.
+          Afterwards the Extract Files screen lists only the archives.</p>
+      </Confirm>
 
       <Confirm open={runOpen} onClose={() => setRunOpen(false)} busy={busy}
         onConfirm={startRun} confirmLabel="Start run">

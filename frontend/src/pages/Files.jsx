@@ -157,7 +157,13 @@ export default function Files() {
         </p>
       </div>
 
-      {!data.files.length && <p>No completed extracts yet. Run the pipeline first.</p>}
+      {!data.files.length && !data.batches.length && (
+        <p>No completed extracts yet. Run the pipeline first.</p>
+      )}
+      {!data.files.length && data.batches.length > 0 && (
+        <p><small>Raw extract files are hidden — this tenant's exports have been
+          delivered as encrypted archives (below).</small></p>
+      )}
 
       {data.files.length > 0 && (
         <table className="files" style={{ tableLayout: "fixed", width: "auto", minWidth: "min(40rem, 100%)" }}>
