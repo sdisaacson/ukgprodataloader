@@ -21,7 +21,6 @@ from pathlib import Path
 from console import extractfiles
 
 MANIFEST_NAME = "reconciliation.json"
-SAMPLE_LIMIT = 5
 
 EMPLOYMENT = "employee_employment_details"
 PERSON = "person_details"
@@ -124,8 +123,8 @@ def build_reconciliation(tables_dir: Path) -> dict:
             "matched": len(a & b),
             "only_in_a": len(only_a),
             "only_in_b": len(only_b),
-            "only_in_a_sample": only_a[:SAMPLE_LIMIT],
-            "only_in_b_sample": only_b[:SAMPLE_LIMIT],
+            "only_in_a_values": only_a,
+            "only_in_b_values": only_b,
             "missing": missing,
             "ok": not missing and not only_a and not only_b,
         })

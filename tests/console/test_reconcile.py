@@ -79,9 +79,19 @@ def test_mismatch_reported_both_directions_with_samples(tables):
         "pay_statements_vs_employment_details"]
     # statements {100,101,999} vs roster {100,555}
     assert ps["matched"] == 1
-    assert ps["only_in_a"] == 2 and ps["only_in_a_sample"] == ["101", "999"]
-    assert ps["only_in_b"] == 1 and ps["only_in_b_sample"] == ["555"]
+    assert ps["only_in_a"] == 2 and ps["only_in_a_values"] == ["101", "999"]
+    assert ps["only_in_b"] == 1 and ps["only_in_b_values"] == ["555"]
     assert ps["ok"] is False
+
+
+def test_all_missing_values_are_listed_not_capped(tables):
+    _jsonl(tables / "company_pay_statements" / "cps.p2.jsonl",
+           ["901", "902", "903", "904", "905", "906", "999"])
+    ps = _checks(reconcile.build_reconciliation(tables))[
+        "pay_statements_vs_employment_details"]
+    assert ps["only_in_a"] == 7  # the roster already covers 100 and 101
+    assert ps["only_in_a_values"] == [
+        "901", "902", "903", "904", "905", "906", "999"]
 
 
 def test_employee_id_tier_compared_to_person_and_job_history(tables):

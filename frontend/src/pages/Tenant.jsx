@@ -171,14 +171,16 @@ function ReconciliationCard({ slug, report, load }) {
                     <td>{c.matched.toLocaleString()}</td>
                     <td>
                       {c.only_in_a.toLocaleString()}
-                      {c.only_in_a_sample.length > 0 && (
-                        <> <small>e.g. {c.only_in_a_sample.join(", ")}</small></>
+                      {(c.only_in_a_values || c.only_in_a_sample || []).length > 0 && (
+                        <> <small style={{ wordBreak: "break-all" }}>
+                          {(c.only_in_a_values || c.only_in_a_sample).join(", ")}</small></>
                       )}
                     </td>
                     <td>
                       {c.only_in_b.toLocaleString()}
-                      {c.only_in_b_sample.length > 0 && (
-                        <> <small>e.g. {c.only_in_b_sample.join(", ")}</small></>
+                      {(c.only_in_b_values || c.only_in_b_sample || []).length > 0 && (
+                        <> <small style={{ wordBreak: "break-all" }}>
+                          {(c.only_in_b_values || c.only_in_b_sample).join(", ")}</small></>
                       )}
                     </td>
                     <td>{c.ok ? "✅" : "❌"}</td>
