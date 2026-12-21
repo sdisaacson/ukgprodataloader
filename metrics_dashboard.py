@@ -32,8 +32,13 @@ def _(mo, sqlite3):
     refresh_btn = mo.ui.run_button(label="🔄 Refresh Data")
 
     tenant_nav = (
+        # target="_top": this nav renders inside the console's metrics iframe,
+        # and a plain navigation would boot a second copy of the SPA inside
+        # the iframe (the double-nav-bar bug) instead of leaving the page.
         mo.md(
-            f"[📁 Extract Files](/tenants/{slug}/files) · [⚙️ Tenant settings](/tenants/{slug})"
+            f'<a href="/tenants/{slug}/files" target="_top">📁 Extract Files</a>'
+            f" · "
+            f'<a href="/tenants/{slug}" target="_top">⚙️ Tenant settings</a>'
         )
         if is_valid_slug(slug)
         else mo.md("")
