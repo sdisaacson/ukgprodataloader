@@ -233,6 +233,19 @@ def _note_cancelled(tenant_dir: Path) -> None:
         f.write(f"=== cancelled at {_now_iso()} ===\n")
 
 
+def _count_rows(extracts_root: Path, slug: str) -> None:
+    """Row-count manifest after a successful run; best-effort — a counting
+    failure must never flip the run's final status."""
+    try:
+        from console import extractfiles  # lazy: keeps runner import-light
+
+        extractfiles.write_row_counts(
+            extractfiles.extract_tables_dir(extracts_root, slug)
+        )
+    except Exception as exc:
+        print(f"row counts: {slug}: {type(exc).__name__}: {exc}", flush=True)
+
+
 def _watch(
     slug: str,
     tenant_dir: Path,
@@ -240,6 +253,7 @@ def _watch(
     started: str,
     start_date: str | None,
     end_date: str | None,
+    extracts_root: Path | None = None,
 ) -> None:
     """Poll the run until exit, escalating a cancel to SIGKILL, then finalize."""
     try:
@@ -256,6 +270,8 @@ def _watch(
         final = "cancelled" if handle.cancelled else ("done" if rc == 0 else "failed")
         if handle.cancelled:
             _note_cancelled(tenant_dir)
+        if final == "done" and extracts_root is not None:
+            _count_rows(extracts_root, slug)
         write_status(
             tenant_dir,
             RunStatus(
@@ -387,7 +403,7 @@ def start_run(
 
     threading.Thread(
         target=_watch,
-        args=(slug, tenant_dir, handle, started, start_day, end_day),
+        args=(slug, tenant_dir, handle, started, start_day, end_day, extracts_root),
         name=f"run-watch-{slug}",
         daemon=True,
     ).start()

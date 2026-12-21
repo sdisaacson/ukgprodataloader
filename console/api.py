@@ -5,6 +5,7 @@ status — the frontend's apiFetch renders the reason inline."""
 import itertools
 import json
 import shutil
+import threading
 from pathlib import Path
 
 import pyarrow as pa
@@ -114,9 +115,49 @@ def tenant_detail(request: Request, slug: str):
         "base_url": secrets.get("UKG_BASE_URL", ""),
         "status": _status_payload(status),
         "milestones": milestones,
+        "row_counts": _tenant_row_counts(request, slug),
         "secrets_set": {name: f"UKG_{name.upper()}" in secrets
                         for name in ("api_key", "client_id", "username", "password")},
     }
+
+
+def _tenant_row_counts(request: Request, slug: str) -> dict | None:
+    """Read-only: serve the persisted row-count manifest. Counting runs in
+    the background only — after a successful run or via the rowcounts
+    trigger — so a page load never pays for scanning a big tenant's files."""
+    tables_dir = extractfiles.extract_tables_dir(_extracts_root(request), slug)
+    return extractfiles.read_row_counts(tables_dir)
+
+
+ROWCOUNTING: set[str] = set()
+
+
+def _rowcounts_worker(extracts_root: Path, slug: str) -> None:
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    try:
+        # a re-count is a cheap byte scan, so always run it when asked
+        extractfiles.write_row_counts(tables_dir)
+    except Exception:
+        pass  # advisory totals; a failure just leaves the last manifest
+    finally:
+        ROWCOUNTING.discard(slug)
+
+
+@api_router.post("/tenants/{slug}/rowcounts", status_code=202)
+def trigger_rowcounts(request: Request, slug: str):
+    """Re-count rows in the background; repeat calls while one is in flight
+    are idempotent."""
+    _tenant_or_404(request, slug)
+    if slug not in ROWCOUNTING:
+        ROWCOUNTING.add(slug)
+        threading.Thread(
+            target=_rowcounts_worker,
+            args=(_extracts_root(request), slug),
+            daemon=True,
+            name=f"rowcounts-{slug}",
+        ).start()
+    return {"ok": True, "running": True}
+
 
 
 class RunRequest(BaseModel):

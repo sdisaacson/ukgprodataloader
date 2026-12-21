@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiFetch, UnauthorizedError } from "../api";
 import StatusChip from "../components/StatusChip";
@@ -15,6 +15,99 @@ function isoDay(offsetDays = 0) {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + offsetDays);
   return d.toISOString().slice(0, 10);
+}
+
+// Per-file data rows (CSV without header; the Company Pay Statements .jsonl
+// pages counted individually), grouped under per-table subtotals with the
+// grand total last. Produced after each successful run or on demand via the
+// background trigger button; with no manifest yet the card offers one.
+function RowCountsCard({ slug, counts, load }) {
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+  const baselineRef = useRef(null);
+
+  // counting runs server-side in the background; poll until the manifest's
+  // generated_at moves past the one we started from (bounded stop after 60s)
+  useEffect(() => {
+    if (!waiting) return;
+    const fresh = counts && counts.generated_at !== baselineRef.current;
+    if (fresh) { setWaiting(false); return; }
+    const id = setInterval(() => load().catch(() => {}), 1500);
+    const stop = setTimeout(() => setWaiting(false), 60000);
+    return () => { clearInterval(id); clearTimeout(stop); };
+  }, [waiting, counts, load]);
+
+  async function run() {
+    setError("");
+    try {
+      baselineRef.current = counts?.generated_at ?? null;
+      await apiFetch(`/api/tenants/${slug}/rowcounts`, { method: "POST" });
+      setWaiting(true);
+    } catch (e) {
+      if (!(e instanceof UnauthorizedError)) setError(e.message);
+    }
+  }
+
+  if (!counts) {
+    return (
+      <>
+        <h2>Extract row counts</h2>
+        <div className="card">
+          <p>
+            Not counted yet. Counts are written automatically after each
+            successful export — or count the already-exported files now.
+          </p>
+          <button type="button" onClick={run} disabled={waiting}>
+            {waiting ? "Counting…" : "Count rows"}
+          </button>
+          {error && <p><small>{error}</small></p>}
+        </div>
+      </>
+    );
+  }
+
+  const byTable = {};
+  for (const [rel, rows] of Object.entries(counts.files)) {
+    const [table, name] = rel.split("/");
+    (byTable[table] ||= []).push([name, rows]);
+  }
+  return (
+    <>
+      <h2>Extract row counts</h2>
+      <div className="card">
+        <table>
+          <tbody>
+            {Object.entries(byTable).map(([table, files]) => (
+              <Fragment key={table}>
+                <tr>
+                  <td><strong>{table}</strong></td>
+                  <td><strong>{(counts.tables[table] ?? 0).toLocaleString()}</strong></td>
+                </tr>
+                {files.map(([name, rows]) => (
+                  <tr key={name}>
+                    <td style={{ paddingLeft: "1.25rem" }}><small>{name}</small></td>
+                    <td><small>{rows.toLocaleString()}</small></td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+            <tr>
+              <td><strong>Total</strong></td>
+              <td><strong>{counts.total_rows.toLocaleString()}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+        <small>
+          counted {counts.generated_at}
+          {" · "}
+          <button type="button" onClick={run} disabled={waiting}>
+            {waiting ? "Counting…" : "Re-count rows"}
+          </button>
+        </small>
+        {error && <p><small>{error}</small></p>}
+      </div>
+    </>
+  );
 }
 
 export default function Tenant() {
@@ -148,6 +241,8 @@ export default function Tenant() {
           <small>contact: {tenant.contact_email || "—"}</small>
         </p>
       </div>
+
+      <RowCountsCard slug={slug} counts={tenant.row_counts} load={load} />
 
       <h2>Run</h2>
       <form className="row" onSubmit={(e) => { e.preventDefault(); if (!running) setRunOpen(true); }}>

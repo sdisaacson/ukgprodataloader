@@ -329,3 +329,37 @@ def _run_one_batch(tmp_path):
         tenants_root=tmp_path / "tenants", slug="retail-department",
         extracts_root=tmp_path / "extracts", tables=["pay_register"])
     _wait_compress(tmp_path)
+
+
+def test_tenant_detail_row_counts_are_read_only_until_triggered(client, tmp_path):
+    create_retail(client)
+    _seed_extract(tmp_path)
+    _use_extracts_root(client, tmp_path)
+    tables_dir = (
+        tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    assert not (tables_dir / "row_counts.json").exists()
+    r = client.get("/api/tenants/retail-department")
+    assert r.status_code == 200, r.text
+    # read-only: counting a big tenant's files must never run in the request
+    assert r.json()["row_counts"] is None
+    assert not (tables_dir / "row_counts.json").exists()
+
+
+def test_rowcounts_trigger_counts_in_background(client, tmp_path):
+    create_retail(client)
+    _seed_extract(tmp_path)
+    _use_extracts_root(client, tmp_path)
+    r = client.post("/api/tenants/retail-department/rowcounts")
+    assert r.status_code == 202, r.text
+    tables_dir = (
+        tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    for _ in range(100):
+        if (tables_dir / "row_counts.json").is_file():
+            break
+        time.sleep(0.05)
+    counts = client.get("/api/tenants/retail-department").json()["row_counts"]
+    assert counts["files"]["person_details/person_details.csv"] == 1
+    assert counts["files"]["pay_register/pay_register.csv"] == 1
+    assert counts["total_rows"] == 2
