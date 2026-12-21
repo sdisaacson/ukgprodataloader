@@ -119,3 +119,26 @@ def test_stats_cell_zero_volume_reads_0_B():
     mo = _StubMo({})
     _run_cell("Total Loaded Volume", df=_metrics_df(file_size_bytes=None), mo=mo)
     assert {"label": "Total Loaded Volume", "value": "0 B"} in mo.stats
+
+
+def test_header_cell_shows_export_rows_when_counted(monkeypatch):
+    from console import extractfiles
+
+    monkeypatch.setattr(
+        extractfiles,
+        "read_row_counts",
+        lambda tables_dir: {"total_rows": 405097, "files": {}, "tables": {}},
+    )
+    ns = _run_cell(
+        "tenant_nav", mo=_StubMo({"tenant": "retail-department"}), sqlite3=_STUB_SQLITE3
+    )
+    assert "405,097 rows in current export" in ns["tenant_nav"].text
+    assert 'target="_top"' in ns["tenant_nav"].text  # nav links unaffected
+
+
+def test_header_cell_hides_export_line_without_manifest():
+    ns = _run_cell(
+        "tenant_nav", mo=_StubMo({"tenant": "retail-department"}), sqlite3=_STUB_SQLITE3
+    )
+    assert "rows in current export" not in ns["tenant_nav"].text
+    assert 'target="_top"' in ns["tenant_nav"].text

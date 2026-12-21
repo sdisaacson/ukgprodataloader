@@ -31,18 +31,38 @@ def _(mo, sqlite3):
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     refresh_btn = mo.ui.run_button(label="🔄 Refresh Data")
 
-    tenant_nav = (
-        # target="_top": this nav renders inside the console's metrics iframe,
-        # and a plain navigation would boot a second copy of the SPA inside
-        # the iframe (the double-nav-bar bug) instead of leaving the page.
-        mo.md(
+    tenant_nav_md = ""
+    if is_valid_slug(slug):
+        tenant_nav_md = (
             f'<a href="/tenants/{slug}/files" target="_top">📁 Extract Files</a>'
             f" · "
             f'<a href="/tenants/{slug}" target="_top">⚙️ Tenant settings</a>'
         )
-        if is_valid_slug(slug)
-        else mo.md("")
-    )
+        # Read-only: the run watcher owns writing the row-count manifest, so a
+        # missing or stale manifest simply hides the line instead of re-parsing
+        # large exports on every dashboard refresh.
+        export_counts = None
+        try:
+            from console import config as _console_config
+            from console import extractfiles as _extractfiles
+            from console.appsettings import load_settings as _load_settings
+
+            try:
+                extracts_root = _load_settings(
+                    _console_config.SETTINGS_FILE
+                ).extracts_root
+            except Exception:
+                extracts_root = _console_config.REPO_ROOT / "console" / "extracts"
+            export_counts = _extractfiles.read_row_counts(
+                _extractfiles.extract_tables_dir(extracts_root, slug)
+            )
+        except Exception:
+            export_counts = None
+        if export_counts:
+            tenant_nav_md += (
+                f'<br><small>📦 {export_counts["total_rows"]:,} rows in current export</small>'
+            )
+    tenant_nav = mo.md(tenant_nav_md) if tenant_nav_md else mo.md("")
 
     mo.hstack(
         [mo.md("# 📊 `dlt` Pipeline Observability Dashboard"), tenant_nav, refresh_btn],
