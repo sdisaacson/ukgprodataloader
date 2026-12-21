@@ -391,3 +391,28 @@ def test_reconciliation_trigger_computes_in_background(client, tmp_path):
     report = client.get("/api/tenants/retail-department").json()["reconciliation"]
     assert report is not None and len(report["checks"]) == 5
     assert report["ok"] is False  # roster table missing from this seed
+
+
+def test_reconciliation_trigger_recomputes_even_when_fresh(client, tmp_path):
+    create_retail(client)
+    _seed_extract(tmp_path)
+    _use_extracts_root(client, tmp_path)
+    tables_dir = (
+        tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    # a genuinely fresh report (just written from the current files) must
+    # not stop an explicit re-run: the manifest has to be regenerated anyway
+    from console import reconcile as _rec
+
+    _rec.write_reconciliation(tables_dir)
+    manifest = tables_dir / "reconciliation.json"
+    first = manifest.read_text(encoding="utf-8")
+    r = client.post("/api/tenants/retail-department/reconciliation")
+    assert r.status_code == 202, r.text
+    data = first
+    for _ in range(100):
+        data = manifest.read_text(encoding="utf-8")
+        if data != first:
+            break
+        time.sleep(0.05)
+    assert data != first  # recomputed despite being fresh

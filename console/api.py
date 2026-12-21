@@ -176,8 +176,9 @@ RECONCILING: set[str] = set()
 def _reconciliation_worker(extracts_root: Path, slug: str) -> None:
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
     try:
-        if reconcile.reconciliation_stale(tables_dir):
-            reconcile.write_reconciliation(tables_dir)
+        # an explicit trigger always recomputes, fresh manifest or not — the
+        # staleness guard belongs to the post-run hook, not to a user request
+        reconcile.write_reconciliation(tables_dir)
     except Exception:
         pass  # advisory report; a failure just leaves the last manifest
     finally:
