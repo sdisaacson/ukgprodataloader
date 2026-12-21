@@ -34,6 +34,31 @@ const clerkPublishableKey =
   window.__APP_CONFIG__?.clerkPublishableKey ??
   import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
+// Techne Path brand (techne-path_brand-style-guide.html v1.0): white card on
+// the Paper wall, Ink text (13.5:1), Slate secondary text (5.5:1), Forge Amber
+// CTAs with Ink labels (4.8:1), Chalk hairlines, Blueprint focus ring.
+const clerkAppearance = {
+  variables: {
+    fontFamily:
+      "'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    colorPrimary: "#D97D2E",
+    colorPrimaryForeground: "#1B2A41",
+    colorForeground: "#1B2A41",
+    colorMutedForeground: "#55677A",
+    colorBackground: "#FFFFFF",
+    colorInput: "#FFFFFF",
+    colorInputForeground: "#1B2A41",
+    colorBorder: "#E6E0D6",
+    colorMuted: "#FAF7F2",
+    colorRing: "#3D6A94",
+    colorDanger: "#b91c1c",
+    borderRadius: "6px",
+  },
+  options: {
+    logoImageUrl: "/techne-path-logo.png",
+  },
+};
+
 if (!clerkPublishableKey) {
   document.getElementById("root").innerHTML =
     '<p class="error">Clerk is not configured: set VITE_CLERK_PUBLISHABLE_KEY (dev) ' +
@@ -41,11 +66,13 @@ if (!clerkPublishableKey) {
 } else {
   createRoot(document.getElementById("root")).render(
     <StrictMode>
-      <ClerkProvider publishableKey={clerkPublishableKey}>
+      <ClerkProvider appearance={clerkAppearance} publishableKey={clerkPublishableKey}>
         <AuthBridge />
         <BrowserRouter>
           <Show when="signed-out">
-            <SignIn signUpForceRedirectUrl="/" fallbackRedirectUrl="/" />
+            <div className="auth-shell">
+              <SignIn signUpForceRedirectUrl="/" fallbackRedirectUrl="/" />
+            </div>
           </Show>
           <Show when="signed-in">
             <App />
