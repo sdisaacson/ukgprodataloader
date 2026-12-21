@@ -110,6 +110,112 @@ function RowCountsCard({ slug, counts, load }) {
   );
 }
 
+const CHECK_LABELS = {
+  pay_statements_vs_employment_details: "Pay Statements ↔ Employment Details",
+  employment_details_vs_pay_register: "Employment Details ↔ Pay Register",
+  employment_details_vs_payroll_deductions_history: "Employment Details ↔ Payroll Deductions History",
+  employment_details_vs_person_details: "Employment Details ↔ Person Details (employee_id)",
+  employment_details_vs_job_history_details: "Employment Details ↔ Job History (employee_id)",
+};
+
+function ReconciliationCard({ slug, report, load }) {
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+
+  // computing parses every pay-statement page (minutes on large tenants):
+  // it runs server-side in the background; poll until the report appears
+  useEffect(() => {
+    if (!waiting) return;
+    if (report) { setWaiting(false); return; }
+    const id = setInterval(() => load().catch(() => {}), 3000);
+    return () => clearInterval(id);
+  }, [waiting, report, load]);
+
+  async function run() {
+    setError("");
+    try {
+      await apiFetch(`/api/tenants/${slug}/reconciliation`, { method: "POST" });
+      setWaiting(true);
+    } catch (e) {
+      if (!(e instanceof UnauthorizedError)) setError(e.message);
+    }
+  }
+
+  return (
+    <>
+      <h2>Data completeness</h2>
+      <div className="card">
+        {report ? (
+          <>
+            <p>
+              {report.ok
+                ? "✅ Every employee number and employee_id reconciles across the exported files."
+                : "❌ Gaps found between the exported files — see the checks below."}
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Check</th><th>Matched</th><th>Only in left</th><th>Only in right</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.map((c) => (
+                  <tr key={c.check}>
+                    <td>
+                      {CHECK_LABELS[c.check] || c.check}
+                      <br /><small>{c.a_label} ↔ {c.b_label}</small>
+                      {c.missing.length > 0 && (
+                        <><br /><small>missing files: {c.missing.join(", ")}</small></>
+                      )}
+                    </td>
+                    <td>{c.matched.toLocaleString()}</td>
+                    <td>
+                      {c.only_in_a.toLocaleString()}
+                      {c.only_in_a_sample.length > 0 && (
+                        <> <small>e.g. {c.only_in_a_sample.join(", ")}</small></>
+                      )}
+                    </td>
+                    <td>
+                      {c.only_in_b.toLocaleString()}
+                      {c.only_in_b_sample.length > 0 && (
+                        <> <small>e.g. {c.only_in_b_sample.join(", ")}</small></>
+                      )}
+                    </td>
+                    <td>{c.ok ? "✅" : "❌"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {report.errors.length > 0 && (
+              <p><small>⚠️ {report.errors.length} file(s) could not be read fully.</small></p>
+            )}
+            <small>
+              checked {report.generated_at}
+              {" · "}
+              <button type="button" onClick={run} disabled={waiting}>
+                {waiting ? "Reconciling…" : "Re-run reconciliation"}
+              </button>
+            </small>
+            {error && <p><small>{error}</small></p>}
+          </>
+        ) : (
+          <>
+            <p>
+              Not computed yet — it runs automatically after each successful
+              export, or you can start it now. Large exports take a while
+              (every pay-statement page is parsed); the page updates when done.
+            </p>
+            <button type="button" onClick={run} disabled={waiting}>
+              {waiting ? "Reconciling…" : "Reconcile now"}
+            </button>
+            {error && <p><small>{error}</small></p>}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
 export default function Tenant() {
   const { slug } = useParams();
   const [tenant, setTenant] = useState(null);
@@ -243,6 +349,7 @@ export default function Tenant() {
       </div>
 
       <RowCountsCard slug={slug} counts={tenant.row_counts} load={load} />
+      <ReconciliationCard slug={slug} report={tenant.reconciliation} load={load} />
 
       <h2>Run</h2>
       <form className="row" onSubmit={(e) => { e.preventDefault(); if (!running) setRunOpen(true); }}>

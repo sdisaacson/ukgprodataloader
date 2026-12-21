@@ -246,6 +246,20 @@ def _count_rows(extracts_root: Path, slug: str) -> None:
         print(f"row counts: {slug}: {type(exc).__name__}: {exc}", flush=True)
 
 
+def _reconcile(extracts_root: Path, slug: str) -> None:
+    """Cross-file reconciliation after a successful run; best-effort like
+    _count_rows. Runs here on the watch thread so no API request ever pays
+    the parse cost of large extracts (memory: unique keys only)."""
+    try:
+        from console import extractfiles, reconcile  # lazy: import-light runner
+
+        tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+        if reconcile.reconciliation_stale(tables_dir):
+            reconcile.write_reconciliation(tables_dir)
+    except Exception as exc:
+        print(f"reconciliation: {slug}: {type(exc).__name__}: {exc}", flush=True)
+
+
 def _watch(
     slug: str,
     tenant_dir: Path,
@@ -272,6 +286,7 @@ def _watch(
             _note_cancelled(tenant_dir)
         if final == "done" and extracts_root is not None:
             _count_rows(extracts_root, slug)
+            _reconcile(extracts_root, slug)
         write_status(
             tenant_dir,
             RunStatus(

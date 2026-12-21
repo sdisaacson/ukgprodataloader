@@ -363,3 +363,31 @@ def test_rowcounts_trigger_counts_in_background(client, tmp_path):
     assert counts["files"]["person_details/person_details.csv"] == 1
     assert counts["files"]["pay_register/pay_register.csv"] == 1
     assert counts["total_rows"] == 2
+
+
+def test_tenant_detail_reconciliation_is_null_until_computed(client, tmp_path):
+    create_retail(client)
+    _seed_extract(tmp_path)
+    _use_extracts_root(client, tmp_path)
+    r = client.get("/api/tenants/retail-department")
+    assert r.status_code == 200, r.text
+    # read-only: a big tenant's page load must never trigger the parse
+    assert r.json()["reconciliation"] is None
+
+
+def test_reconciliation_trigger_computes_in_background(client, tmp_path):
+    create_retail(client)
+    _seed_extract(tmp_path)
+    _use_extracts_root(client, tmp_path)
+    r = client.post("/api/tenants/retail-department/reconciliation")
+    assert r.status_code == 202, r.text
+    tables_dir = (
+        tmp_path / "extracts" / "retail-department" / "data_extracts" / "ukg_extracts"
+    )
+    for _ in range(100):  # tiny fixture: background thread finishes fast
+        if (tables_dir / "reconciliation.json").is_file():
+            break
+        time.sleep(0.05)
+    report = client.get("/api/tenants/retail-department").json()["reconciliation"]
+    assert report is not None and len(report["checks"]) == 5
+    assert report["ok"] is False  # roster table missing from this seed

@@ -15,7 +15,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from console import appsettings, auth, compress, config, extractfiles, registry, runner, secretsio
+from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, runner, secretsio
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
 
@@ -116,6 +116,7 @@ def tenant_detail(request: Request, slug: str):
         "status": _status_payload(status),
         "milestones": milestones,
         "row_counts": _tenant_row_counts(request, slug),
+        "reconciliation": _tenant_reconciliation(request, slug),
         "secrets_set": {name: f"UKG_{name.upper()}" in secrets
                         for name in ("api_key", "client_id", "username", "password")},
     }
@@ -158,6 +159,43 @@ def trigger_rowcounts(request: Request, slug: str):
         ).start()
     return {"ok": True, "running": True}
 
+
+def _tenant_reconciliation(request: Request, slug: str) -> dict | None:
+    """Read-only: serve the last persisted reconciliation report. Computing
+    one parses every pay-statement page (minutes on large tenants), so it is
+    never done inside a request — only after a run or via the trigger."""
+    tables_dir = extractfiles.extract_tables_dir(_extracts_root(request), slug)
+    return reconcile.read_reconciliation(tables_dir)
+
+
+RECONCILING: set[str] = set()
+
+
+def _reconciliation_worker(extracts_root: Path, slug: str) -> None:
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    try:
+        if reconcile.reconciliation_stale(tables_dir):
+            reconcile.write_reconciliation(tables_dir)
+    except Exception:
+        pass  # advisory report; a failure just leaves the last manifest
+    finally:
+        RECONCILING.discard(slug)
+
+
+@api_router.post("/tenants/{slug}/reconciliation", status_code=202)
+def trigger_reconciliation(request: Request, slug: str):
+    """Recompute the cross-file reconciliation on a background thread; repeat
+    calls while one is in flight are idempotent."""
+    _tenant_or_404(request, slug)
+    if slug not in RECONCILING:
+        RECONCILING.add(slug)
+        threading.Thread(
+            target=_reconciliation_worker,
+            args=(_extracts_root(request), slug),
+            daemon=True,
+            name=f"reconcile-{slug}",
+        ).start()
+    return {"ok": True, "running": True}
 
 
 class RunRequest(BaseModel):
