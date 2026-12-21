@@ -34,18 +34,29 @@ Sign in through the SPA at `http://127.0.0.1:5173/`. Everything except
 get `401 {"error": "unauthorized"}`. `npm run build` produces `frontend/dist`
 for static hosting.
 
-### Production (compose)
+### Production (Coolify)
+
+Production runs on Coolify (https://archiving.sisaacson.io). It deploys
+`compose.yaml`, which must not reference `env_file` — Coolify injects the
+environment variables from its own UI instead (paste the contents of
+`console/clerk.env` there as per-service env vars). The frontend publishes
+host port 9034.
+
+### Local compose
 
 ```
-podman compose up -d --build    # or: docker compose up -d --build
+podman compose -f dev-compose.yaml up -d --build
 ```
 
-Two containers on the host network: `frontend` (nginx: SPA on
-`127.0.0.1:8080`, proxying `/api`, `/metrics` and `/files-static`) and
-`backend` (the console + pipeline; loopback-only, reached through the
-proxy). Clerk keys come from `console/clerk.env`. State (tenants, extracts)
-is bind-mounted from `console/` — see the header of `compose.yaml` for the
-mount list and the loopback/LAN note.
+Same two containers as production, tuned for this machine: `frontend`
+(nginx: SPA on `127.0.0.1:8080`, proxying `/api`, `/metrics` and
+`/files-static`) and `backend` (the console + pipeline; internal, reached
+through the proxy). Both services load `console/clerk.env` (gitignored).
+State (tenants, extracts) is bind-mounted from `console/` — see the header
+of `dev-compose.yaml` for the mount list and the loopback/LAN note.
+
+NOTE: after recreating the backend alone, restart the frontend too —
+nginx resolves `backend` once at startup and will 502 on a stale IP.
 
 ## Tenants
 

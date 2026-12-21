@@ -1,0 +1,70 @@
+# UKG Extracts Console — LOCAL development compose.
+#
+#   podman compose -f dev-compose.yaml up -d --build
+#
+# Same stack as compose.yaml (the production file Coolify deploys), with two
+# dev-only differences:
+#   * both services load ./console/clerk.env (gitignored) for the Clerk keys;
+#     in production Coolify injects those env vars instead, so compose.yaml
+#     must never reference env_file.
+#   * the frontend binds loopback-only on 8080.
+#
+#   frontend  nginx serving the built SPA (frontend/dist), proxying /api,
+#             /metrics and /files-static to the backend; signs nothing in.
+#   backend   the FastAPI console + pipeline (root Dockerfile), Clerk-gated.
+#
+# Clerk keys live in console/clerk.env: CLERK_PUBLISHABLE_KEY is templated
+# into the SPA's /config.js by the frontend entrypoint; CLERK_SECRET_KEY /
+# CLERK_AUTHORIZED_PARTIES verify sessions at the backend. This stack answers
+# on http://localhost:8080, which is in the default authorized parties.
+#
+# State is bind-mounted at the same paths the app uses inside /app, so nothing
+# in the tenant configs needs rewriting: per-tenant bucket_url is regenerated
+# from extracts_root on every run start, and everything else is repo-relative.
+
+services:
+  backend:
+    build: .
+    image: ukg-console:latest
+    init: true
+    stop_grace_period: 30m  # a SIGTERM mid-run gets the full grace period
+    env_file:
+      - ./console/clerk.env
+    environment:
+      CONSOLE_HOST: 0.0.0.0
+      CONSOLE_PORT: "8000"
+      # Optional send-time override for the SMTP password saved via the
+      # Settings UI (export SMTP_PASSWORD=... before compose up to use it).
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    expose:
+      - "8000"  # reached through the frontend proxy; publish 127.0.0.1:8000:8000 to debug
+    volumes:
+      # :Z relabels for SELinux (Fedora enforces on bind mounts — without it
+      # every gated request 500s with PermissionError).
+      - ./console/tenants:/app/console/tenants:Z
+      - ./console/extracts:/app/console/extracts:Z
+      # Settings persist only if the host files are mounted. Pre-create them
+      # BEFORE the first `compose up` (mounting a missing path makes the
+      # engine create a directory there and the backend crashes at boot):
+      #   touch console/settings.json console/smtp.secrets.json
+      # Then uncomment both lines. Without them the app runs on defaults and
+      # anything saved in the Settings UI (extracts root, SMTP password) is
+      # lost when the container is recreated.
+      # - ./console/settings.json:/app/console/settings.json
+      # - ./console/smtp.secrets.json:/app/console/smtp.secrets.json
+
+  frontend:
+    build: ./frontend
+    image: ukg-console-frontend:latest
+    # Loopback-only on 8080 — widen deliberately (e.g. "8080:80" without the
+    # 127.0.0.1 prefix) for LAN access, and add the visited origin to
+    # CLERK_AUTHORIZED_PARTIES in console/clerk.env when you do.
+    # NOTE: nginx resolves "backend" once at startup. After recreating the
+    # backend alone, restart this service too (`podman compose -f
+    # dev-compose.yaml restart frontend`) or every proxied request 502s.
+    ports:
+      - "127.0.0.1:8080:80"
+    env_file:
+      - ./console/clerk.env  # the entrypoint reads CLERK_PUBLISHABLE_KEY
+    depends_on:
+      - backend
