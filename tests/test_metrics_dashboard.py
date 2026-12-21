@@ -75,8 +75,11 @@ def test_header_cell_links_render_in_tenant_mode():
         sqlite3=_STUB_SQLITE3,
     )
     nav = ns["tenant_nav"].text
-    assert "[📁 Extract Files](/tenants/retail-department/files)" in nav
-    assert "[⚙️ Tenant settings](/tenants/retail-department)" in nav
+    # Raw <a> markup with target="_top": the links render inside the
+    # console's metrics iframe, and a plain navigation would boot a second
+    # copy of the SPA inside the iframe (the double-nav-bar bug).
+    assert '<a href="/tenants/retail-department/files" target="_top">📁 Extract Files</a>' in nav
+    assert '<a href="/tenants/retail-department" target="_top">⚙️ Tenant settings</a>' in nav
 
 
 def test_header_cell_standalone_renders_no_links():

@@ -354,11 +354,71 @@ def _(df, mo):
 
 
 @app.cell
-def _(df, mo):
+def _(df, mo, pd):
+    _stage = df[~df["step"].str.startswith("load_job:", na=False)].copy()
+    _jobs = df[df["step"].str.startswith("load_job:", na=False)].copy()
+
+    # Derived, retroactive rollups. Job records use a different load_id (the
+    # runner's epoch stamp) than stage records (dlt's hex id), so the two
+    # cannot join on load_id — but the epoch lands within milliseconds of its
+    # run's started_at, which makes the run match unambiguous. normalize rows
+    # carry the only true row counts, so run totals derive from them.
+    _run_rows = _stage.loc[_stage["step"] == "run", ["load_id", "started_at"]]
+    _run_starts = [
+        (_lid, pd.Timestamp(_st).value)
+        for _lid, _st in zip(_run_rows["load_id"], _run_rows["started_at"])
+        if pd.notna(_st)
+    ]
+
+    def _run_of(_load_id):
+        try:
+            _ns = pd.Timestamp(float(_load_id), unit="s", tz="UTC").value
+        except (TypeError, ValueError):
+            return None
+        _best, _best_lid = None, None
+        for _lid, _start_ns in _run_starts:
+            _d = abs(_start_ns - _ns)
+            if _best is None or _d < _best:
+                _best, _best_lid = _d, _lid
+        return _best_lid if _best is not None and _best <= 5_000_000_000 else None
+
+    _jobs["run_load_id"] = _jobs["load_id"].map(_run_of)
+    _rows_by_load = _stage.loc[_stage["step"] == "normalize"].groupby("load_id")["total_rows"].sum()
+    _jobs_by_load = _jobs.groupby("run_load_id")["job_id"].count()
+    _bytes_by_load = _jobs.groupby("run_load_id")["file_size_bytes"].sum()
+
+    _stage["rows_loaded"] = _stage["load_id"].map(_rows_by_load).fillna(0).astype("int64")
+    _stage["jobs_loaded"] = _stage["load_id"].map(_jobs_by_load).fillna(0).astype("int64")
+    _stage["bytes_loaded"] = _stage["load_id"].map(_bytes_by_load).fillna(0).astype("int64")
+
+    _stage_cols = ["recorded_at", "pipeline_name", "stage_name", "step", "load_id",
+                   "started_at", "finished_at", "duration_sec", "total_rows",
+                   "rows_loaded", "jobs_loaded", "bytes_loaded", "has_exception",
+                   "exception"]
+    _job_cols = ["recorded_at", "pipeline_name", "stage_name", "run_load_id",
+                 "job_id", "job_state", "file_size_bytes", "duration_sec"]
+    _stage_view = _stage[_stage_cols]
+    _stage_view = _stage_view.astype(object).where(_stage_view.notna(), "")
+    _job_view = _jobs[_job_cols]
+    _job_view = _job_view.astype(object).where(_job_view.notna(), "")
+
     mo.vstack(
         [
             mo.md("### 📋 Raw Metrics Explorer"),
-            mo.ui.table(df, pagination=True, page_size=15),
+            mo.md(
+                "Stage steps. `rows_loaded` / `jobs_loaded` / `bytes_loaded` are "
+                "derived per run — row counts from the normalize step, job and "
+                "byte counts from the load-job records — so they stay complete "
+                "even for runs that already finished. Blank cells mean the "
+                "value does not apply to that record kind, not missing data."
+            ),
+            mo.ui.table(_stage_view, pagination=True, page_size=15),
+            mo.md(
+                "Load jobs — one row per CSV written to the destination. Row "
+                "counts are not measured per job, so these records carry no "
+                "total_rows instead of a misleading zero."
+            ),
+            mo.ui.table(_job_view, pagination=True, page_size=15),
         ]
     )
 
