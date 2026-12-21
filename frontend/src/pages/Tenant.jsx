@@ -121,19 +121,24 @@ const CHECK_LABELS = {
 function ReconciliationCard({ slug, report, load }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
+  const baselineRef = useRef(null);
 
   // computing parses every pay-statement page (minutes on large tenants):
-  // it runs server-side in the background; poll until the report appears
+  // it runs server-side in the background; poll until the report's
+  // generated_at moves past the one we started from (bounded stop)
   useEffect(() => {
     if (!waiting) return;
-    if (report) { setWaiting(false); return; }
+    const fresh = report && report.generated_at !== baselineRef.current;
+    if (fresh) { setWaiting(false); return; }
     const id = setInterval(() => load().catch(() => {}), 3000);
-    return () => clearInterval(id);
+    const stop = setTimeout(() => setWaiting(false), 10 * 60 * 1000);
+    return () => { clearInterval(id); clearTimeout(stop); };
   }, [waiting, report, load]);
 
   async function run() {
     setError("");
     try {
+      baselineRef.current = report?.generated_at ?? null;
       await apiFetch(`/api/tenants/${slug}/reconciliation`, { method: "POST" });
       setWaiting(true);
     } catch (e) {
