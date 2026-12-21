@@ -1,0 +1,64 @@
+# UKG Extracts Console — production deploy for https://datarescue.sisaacson.io
+# (the second instance; the archiving deployment uses compose.yaml).
+#
+# Identical to compose.yaml except:
+#   - frontend binds host port 9035 (archiving keeps 9034)
+#   - image tags are suffixed -datarescue so two Coolify apps building from
+#     this repo on the same server cannot clobber each other's images
+#
+# Coolify injects the environment from its UI (never an env_file here):
+#   CLERK_PUBLISHABLE_KEY / CLERK_SECRET_KEY   same live keys as archiving
+#   CLERK_AUTHORIZED_PARTIES=https://datarescue.sisaacson.io
+#   SMTP_PASSWORD + the Settings-UI SMTP config, as on archiving
+#
+# In Coolify attach Persistent Storage for /app/console/tenants and
+# /app/console/extracts so tenants, secrets and archives survive redeploys.
+#
+# State is bind-mounted at the same paths the app uses inside /app, so nothing
+# in the tenant configs needs rewriting: per-tenant bucket_url is regenerated
+# from extracts_root on every run start, and everything else is repo-relative.
+
+services:
+  backend:
+    build: .
+    image: ukg-console-datarescue:latest
+    init: true
+    stop_grace_period: 30m  # a SIGTERM mid-run gets the full grace period
+    environment:
+      CONSOLE_HOST: 0.0.0.0
+      CONSOLE_PORT: "8000"
+      # Optional send-time override for the SMTP password saved via the
+      # Settings UI (set it in Coolify's environment instead of relying on
+      # the shell export this default allows).
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    expose:
+      - "8000"  # reached through the frontend proxy; never published
+    volumes:
+      # :Z relabels for SELinux (Fedora enforces on bind mounts — without it
+      # every gated request 500s with PermissionError). On Coolify prefer
+      # Persistent Storage volumes over these relative binds: the deploy
+      # directory is recreated on redeploys and would silently discard
+      # tenants/secrets/archives.
+      - ./console/tenants:/app/console/tenants:Z
+      - ./console/extracts:/app/console/extracts:Z
+      # Settings persist only if the host files are mounted. Pre-create them
+      # BEFORE the first `compose up` (mounting a missing path makes the
+      # engine create a directory there and the backend crashes at boot):
+      #   touch console/settings.json console/smtp.secrets.json
+      # Then uncomment both lines. Without them the app runs on defaults and
+      # anything saved in the Settings UI (extracts root, SMTP password) is
+      # lost when the container is recreated.
+      # - ./console/settings.json:/app/console/settings.json
+      # - ./console/smtp.secrets.json:/app/console/smtp.secrets.json
+
+  frontend:
+    build: ./frontend
+    image: ukg-console-frontend-datarescue:latest
+    # nginx resolves "backend" once at startup. After recreating the backend
+    # alone, restart this service too (`podman compose -f datarescue-compose.yaml
+    # restart frontend`) or every proxied request 502s.
+    ports:
+      - "9035:80"  # datarescue host port; archiving keeps 9034 via compose.yaml
+      # the entrypoint reads CLERK_PUBLISHABLE_KEY
+    depends_on:
+      - backend
