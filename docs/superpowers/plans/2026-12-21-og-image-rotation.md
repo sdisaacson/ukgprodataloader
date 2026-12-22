@@ -41,7 +41,7 @@
 - Consumes: `console.config.CONSOLE_DIR`.
 - Produces: `pick(now: float, interval_seconds: float, count: int) -> int`; `active_source(now: float | None = None) -> str | Path | None` (str = remote URL → 302; Path = local file → bytes; None = no sources). Reads env `OG_IMAGE_URLS`, `OG_ROTATE_HOURS` (hours, default 24).
 
-- [ ] **Step 1: Fetch the fallback PNGs**
+- [x] **Step 1: Fetch the fallback PNGs**
 
 ```bash
 mkdir -p console/og
@@ -51,7 +51,7 @@ done
 file console/og/*.png   # all three: PNG image data
 ```
 
-- [ ] **Step 2: Add the path constant**
+- [x] **Step 2: Add the path constant**
 
 In `console/config.py` after `TEMPLATES_DIR = ...`:
 
@@ -59,7 +59,7 @@ In `console/config.py` after `TEMPLATES_DIR = ...`:
 OG_IMAGES_DIR = CONSOLE_DIR / "og"
 ```
 
-- [ ] **Step 3: Write the failing tests** (`tests/console/test_ogimage.py`)
+- [x] **Step 3: Write the failing tests** (`tests/console/test_ogimage.py`)
 
 ```python
 """OG share-image rotation: deterministic pick, env sources, local fallback."""
@@ -111,12 +111,12 @@ def test_local_mode_picks_from_committed_dir(monkeypatch):
     assert ogimage.active_source() == expected
 ```
 
-- [ ] **Step 4: Run tests to verify they fail**
+- [x] **Step 4: Run tests to verify they fail**
 
 Run: `uv run pytest tests/console/test_ogimage.py -q`
 Expected: FAIL — `module 'console' has no attribute 'ogimage'` (or ImportError)
 
-- [ ] **Step 5: Implement `console/ogimage.py`**
+- [x] **Step 5: Implement `console/ogimage.py`**
 
 ```python
 """OG share-image rotation for the console (see docs/superpowers/specs/
@@ -159,12 +159,12 @@ def active_source(now: float | None = None) -> str | Path | None:
     return sources[pick(now, interval, len(sources))]
 ```
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [x] **Step 6: Run tests to verify they pass**
 
 Run: `uv run pytest tests/console/test_ogimage.py -q`
 Expected: PASS (8 passed)
 
-- [ ] **Step 7: Full suite, then commit**
+- [x] **Step 7: Full suite, then commit**
 
 Run: `uv run pytest tests/console -q` → PASS (no regressions; count was 284 + 8 = 292)
 
@@ -189,7 +189,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 - Consumes: `ogimage.active_source() -> str | Path | None` (Task 1).
 - Produces: `GET /og-image.png` — None→404; Path→200 `image/png` FileResponse; str→302 RedirectResponse; all with `Cache-Control: no-cache`. Route defined on the app WITHOUT the auth dependency (public like `/healthz`); `/og-image.png` added to `EXEMPT_PATHS` as defense-in-depth.
 
-- [ ] **Step 1: Write the failing tests** (`tests/console/test_api_ogimage.py`)
+- [x] **Step 1: Write the failing tests** (`tests/console/test_api_ogimage.py`)
 
 ```python
 """GET /og-image.png: rotation responses and the public (auth-exempt) contract."""
@@ -247,12 +247,12 @@ def test_og_image_public_while_api_gated(app, client):
     assert client.get("/og-image.png").status_code in (200, 302)
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `uv run pytest tests/console/test_api_ogimage.py -q`
 Expected: FAIL — 404 on `/og-image.png` (route doesn't exist; TestClient raises or returns 404)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `console/auth.py:21`:
 
@@ -284,12 +284,12 @@ EXEMPT_PATHS = frozenset({"/healthz", "/og-image.png"})
     assert auth.EXEMPT_PATHS == frozenset({"/healthz", "/og-image.png"})
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest tests/console/test_api_ogimage.py tests/console/test_auth.py -q`
 Expected: PASS
 
-- [ ] **Step 5: Full suite, then commit**
+- [x] **Step 5: Full suite, then commit**
 
 Run: `uv run pytest tests/console -q` → PASS (297)
 
@@ -313,7 +313,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 - Consumes: `GET /og-image.png` (Task 2).
 - Produces: the deployed share-card contract — `og:image` absolute per request via `sub_filter`; markers `__OG_IMAGE__` / `__OG_URL__` never reach the browser.
 
-- [ ] **Step 1: Add the tag set to `frontend/index.html`**
+- [x] **Step 1: Add the tag set to `frontend/index.html`**
 
 After the viewport meta, before `<title>`:
 
@@ -332,7 +332,7 @@ After the viewport meta, before `<title>`:
     <meta name="twitter:image" content="__OG_IMAGE__" />
 ```
 
-- [ ] **Step 2: nginx — scheme map, substitution, proxy location**
+- [x] **Step 2: nginx — scheme map, substitution, proxy location**
 
 In `frontend/nginx.conf`, above the `server {` block:
 
@@ -362,7 +362,7 @@ Inside `server {`, before the SPA fallback:
     }
 ```
 
-- [ ] **Step 3: dev-compose.yaml — give dev the real remote rotation**
+- [x] **Step 3: dev-compose.yaml — give dev the real remote rotation**
 
 In the `backend` service `environment:` section add (public URLs only):
 
@@ -370,7 +370,7 @@ In the `backend` service `environment:` section add (public URLs only):
       OG_IMAGE_URLS: "https://technepath.com/og-share-images/og-data-mainlines-dark.png,https://technepath.com/og-share-images/og-data-mainlines-light.png,https://technepath.com/og-share-images/og-data-mainlines-quality.png"
 ```
 
-- [ ] **Step 4: Rebuild and verify through the running stack**
+- [x] **Step 4: Rebuild and verify through the running stack**
 
 ```bash
 podman compose -f dev-compose.yaml up -d --build frontend backend
@@ -385,7 +385,7 @@ curl -s http://127.0.0.1:8080/api/tenants | head -c 120  # JSON (401 body), not 
 
 Expected: 302 with the day's technepath.com URL; og:image absolute with no `__OG` markers anywhere; `/api` response unchanged.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/index.html frontend/nginx.conf dev-compose.yaml

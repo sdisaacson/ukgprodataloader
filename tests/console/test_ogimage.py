@@ -22,12 +22,22 @@ def test_pick_single_source():
 
 
 def test_invalid_interval_raises(monkeypatch):
-    # "abc" -> ValueError from float(); 0/negative -> ZeroDivisionError in
-    # pick(); both are loud endpoint failures by design.
-    for bad in ("abc", "0", "-24"):
+    # float("abc") -> ValueError; the rest are rejected by the module's own
+    # guard (inf/nan would otherwise pin one image forever, silently).
+    for bad in ("abc", "0", "-24", "inf", "nan", "1e309"):
         monkeypatch.setenv("OG_ROTATE_HOURS", bad)
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError):
             ogimage.active_source(now=0.0)
+
+
+def test_invalid_interval_raises_even_without_sources(monkeypatch, tmp_path):
+    # A broken OG_ROTATE_HOURS must stay loud even when no sources resolve:
+    # a 404 must never hide the misconfiguration.
+    monkeypatch.delenv("OG_IMAGE_URLS", raising=False)
+    monkeypatch.setattr(config, "OG_IMAGES_DIR", tmp_path / "empty")
+    monkeypatch.setenv("OG_ROTATE_HOURS", "0")
+    with pytest.raises(ValueError):
+        ogimage.active_source(now=0.0)
 
 
 def test_sources_env_urls_in_order(monkeypatch):

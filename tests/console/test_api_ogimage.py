@@ -51,5 +51,7 @@ def test_no_sources_404s(client, monkeypatch, tmp_path):
 
 def test_og_image_public_while_api_gated(app, client):
     # No dependency override: Clerk is unconfigured, so gated routes 401.
+    # OG_IMAGE_URLS is unset here, so the endpoint serves local fallback
+    # bytes — pin the exact 200, not any non-401.
     assert client.get("/api/tenants").status_code == 401
-    assert client.get("/og-image.png").status_code in (200, 302)
+    assert client.get("/og-image.png").status_code == 200

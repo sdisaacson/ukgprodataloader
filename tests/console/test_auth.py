@@ -75,7 +75,8 @@ def test_require_auth_signed_out_raises(monkeypatch, clerk_env):
 
 
 def test_require_auth_exempt_paths_skip_verification(monkeypatch):
-    """Only /healthz is auth-exempt after the cutover; /login no longer exists."""
+    """The health probe and the share image are auth-exempt after the
+    cutover; /login no longer exists."""
     called = False
 
     def probe(request):
@@ -84,6 +85,8 @@ def test_require_auth_exempt_paths_skip_verification(monkeypatch):
 
     monkeypatch.setattr(auth, "_authenticate", probe)
     auth.require_auth(_request("/healthz"))
+    assert called is False
+    auth.require_auth(_request("/og-image.png"))
     assert called is False
     assert auth.EXEMPT_PATHS == frozenset({"/healthz", "/og-image.png"})
 

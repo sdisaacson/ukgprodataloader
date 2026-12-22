@@ -131,7 +131,8 @@ def create_app(
         return FileResponse(candidate)
 
     # Every console endpoint lives in api.router; the router's auth dependency
-    # gates each one (only /healthz is exempt — see auth.EXEMPT_PATHS).
+    # gates each one (the health probe and the share image are exempt — see
+    # auth.EXEMPT_PATHS).
     app.include_router(api.api_router)
 
     # Embedded metrics dashboard: mounted ASGI apps bypass FastAPI's dependency

@@ -8,6 +8,7 @@ scales the rotation in hours (default 24); an invalid value must fail
 loudly, never silently rotate at some other cadence.
 """
 
+import math
 import os
 import time
 from collections.abc import Sequence
@@ -31,12 +32,16 @@ def _sources() -> Sequence[str | Path]:
 
 def active_source(now: float | None = None) -> str | Path | None:
     """The day's share image: remote URL (redirect target) or local file."""
+    # Validate before any early return: a broken OG_ROTATE_HOURS must be
+    # loud even when no sources resolve (a 404 must never hide it).
+    hours = float(os.environ.get("OG_ROTATE_HOURS", "24"))
+    if not math.isfinite(hours) or hours <= 0:
+        raise ValueError(
+            "OG_ROTATE_HOURS must be a finite positive number of hours, "
+            f"got {os.environ.get('OG_ROTATE_HOURS')!r}")
     if now is None:
         now = time.time()
     sources = _sources()
     if not sources:
         return None
-    hours = float(os.environ.get("OG_ROTATE_HOURS", "24"))
-    if hours <= 0:
-        raise ValueError(f"OG_ROTATE_HOURS must be positive, got {hours!r}")
     return sources[pick(now, hours * 3600.0, len(sources))]
