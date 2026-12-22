@@ -85,7 +85,7 @@ def test_require_auth_exempt_paths_skip_verification(monkeypatch):
     monkeypatch.setattr(auth, "_authenticate", probe)
     auth.require_auth(_request("/healthz"))
     assert called is False
-    assert auth.EXEMPT_PATHS == frozenset({"/healthz"})
+    assert auth.EXEMPT_PATHS == frozenset({"/healthz", "/og-image.png"})
 
 
 def test_require_auth_login_is_not_exempt(monkeypatch, clerk_env):

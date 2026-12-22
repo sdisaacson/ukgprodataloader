@@ -11,11 +11,11 @@ from pathlib import Path
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
-from console import api, auth, config
+from console import api, auth, config, ogimage
 
 
 class _ClerkGate:
@@ -105,6 +105,20 @@ def create_app(
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    # Social scrapers have no Clerk session: the share-image endpoint is
+    # permanently public (also in auth.EXEMPT_PATHS). Rotation picks the
+    # day's creative — remote URLs 302, the committed fallback serves bytes.
+    @app.get("/og-image.png")
+    def og_image():
+        src = ogimage.active_source()
+        if src is None:
+            raise HTTPException(status_code=404)
+        if isinstance(src, Path):
+            return FileResponse(src, media_type="image/png",
+                                headers={"Cache-Control": "no-cache"})
+        return RedirectResponse(src, status_code=302,
+                                headers={"Cache-Control": "no-cache"})
 
     # The SPA's viewer loads its self-hosted perspective assets from here;
     # same Clerk gate as the API (scripts/styles send the __session cookie).

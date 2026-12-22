@@ -18,7 +18,7 @@ from clerk_backend_api.security import authenticate_request
 from clerk_backend_api.security.types import AuthenticateRequestOptions
 
 SESSION_KEY = "authenticated"  # kept for the metrics ASGI gate's scope checks
-EXEMPT_PATHS = frozenset({"/healthz"})
+EXEMPT_PATHS = frozenset({"/healthz", "/og-image.png"})
 # Dev (:5173) + the two-container compose deploy (:8080). A token minted on
 # an origin missing from this list (or from CLERK_AUTHORIZED_PARTIES) is
 # rejected on every API call: the operator stays "signed in" but every
