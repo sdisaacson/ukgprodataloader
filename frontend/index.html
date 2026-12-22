@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Social share: nginx rewrites the __OG_IMAGE__/__OG_URL__ markers to
+         this request's absolute URLs (scrapers require absolute og URLs and
+         do not run JS) — see console/ogimage.py for the rotation. -->
+    <meta property="og:title" content="Techne Path — Data Mainlines" />
+    <meta property="og:description" content="Production UKG Pro data pipelines with built-in reconciliation. From systems to signals." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="__OG_URL__" />
+    <meta property="og:image" content="__OG_IMAGE__" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Techne Path — Data Mainlines" />
+    <meta name="twitter:description" content="Production UKG Pro data pipelines with built-in reconciliation. From systems to signals." />
+    <meta name="twitter:image" content="__OG_IMAGE__" />
     <title>UKG Extracts Console</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -33,6 +33,9 @@ services:
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
+      # Share-card rotation sources (public URLs, not secrets). Unset falls
+      # back to the committed console/og/*.png copies.
+      OG_IMAGE_URLS: "https://technepath.com/og-share-images/og-data-mainlines-dark.png,https://technepath.com/og-share-images/og-data-mainlines-light.png,https://technepath.com/og-share-images/og-data-mainlines-quality.png"
       # Optional send-time override for the SMTP password saved via the
       # Settings UI (export SMTP_PASSWORD=... before compose up to use it).
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
