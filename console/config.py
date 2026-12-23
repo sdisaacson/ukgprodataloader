@@ -8,6 +8,7 @@ TENANTS_DIR = CONSOLE_DIR / "tenants"
 SETTINGS_FILE = CONSOLE_DIR / "settings.json"
 TEMPLATES_DIR = CONSOLE_DIR / "templates"
 OG_IMAGES_DIR = CONSOLE_DIR / "og"
+ROLES_FILE = CONSOLE_DIR / "roles.json"
 PIPELINE_SCRIPT = REPO_ROOT / "ukg_extract_pipeline_dashboard.py"
 VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 

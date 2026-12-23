@@ -69,10 +69,14 @@ class _ClerkGate:
 
 
 def create_app(
-    *, tenants_root: Path | None = None, settings_file: Path | None = None
+    *,
+    tenants_root: Path | None = None,
+    settings_file: Path | None = None,
+    roles_file: Path | None = None,
 ) -> FastAPI:
     tenants_root = tenants_root if tenants_root is not None else config.TENANTS_DIR
     settings_file = settings_file if settings_file is not None else config.SETTINGS_FILE
+    roles_file = roles_file if roles_file is not None else config.ROLES_FILE
 
     app = FastAPI(
         title="UKG Extracts Console",
@@ -84,6 +88,7 @@ def create_app(
     )
     app.state.tenants_root = tenants_root
     app.state.settings_file = settings_file
+    app.state.roles_file = roles_file
 
     async def not_authenticated_handler(request: Request, exc: auth.NotAuthenticated):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
