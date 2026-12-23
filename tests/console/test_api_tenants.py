@@ -31,9 +31,15 @@ def app(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
-def client(app):
+def client(app, monkeypatch):
     c = TestClient(app)
-    c.app.dependency_overrides[auth.require_auth] = lambda: None  # signed in as a test user
+    # The real auth seam: every request verifies as this admin test user.
+    class _State:
+        is_signed_in = True
+        payload = {"sub": "test-admin"}
+
+    monkeypatch.setenv("ADMIN_USER_IDS", "test-admin")
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _State())
     return c
 
 

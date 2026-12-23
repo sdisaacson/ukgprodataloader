@@ -2,9 +2,7 @@
 """API-level extract-files endpoints: listing shape, compress flow, delete,
 downloads, viewer meta/data, and passphrase isolation."""
 
-import sys
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,7 +25,13 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_SLEEP", "30")
     monkeypatch.setenv("CONSOLE_PASSWORD", "pw")
     app = create_app(tenants_root=tmp_path / "tenants", settings_file=tmp_path / "settings.json")
-    app.dependency_overrides[auth.require_auth] = lambda: None
+    # The real auth seam: every request verifies as this admin test user.
+    class _State:
+        is_signed_in = True
+        payload = {"sub": "test-admin"}
+
+    monkeypatch.setenv("ADMIN_USER_IDS", "test-admin")
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _State())
     return app
 
 
@@ -155,7 +159,7 @@ def test_download_serves_attachment_and_blocks_traversal(client, tmp_path):
     batch = compress.read_status(_tenant_dir(tmp_path)).batch_id
     r = client.get(f"/api/tenants/retail-department/files/download?batch={batch}&name=pay_register.zip")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
-    assert client.get(f"/api/tenants/retail-department/files/download?batch=../../etc&name=passwd").status_code == 404
+    assert client.get("/api/tenants/retail-department/files/download?batch=../../etc&name=passwd").status_code == 404
     assert client.get(f"/api/tenants/retail-department/files/download?batch={batch}&name=../x.zip").status_code == 404
 
 

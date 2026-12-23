@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 
+from fastapi import HTTPException, Request
+
 
 def env_admins() -> list[str]:
     raw = os.environ.get("ADMIN_USER_IDS", "")
@@ -66,3 +68,27 @@ def resolve(doc: dict, user_id: str | None) -> "str | tuple[str, str] | None":
         if slug:
             return ("user", str(slug))
     return None
+
+
+def _role(request: Request):
+    doc = load(Path(request.app.state.roles_file))
+    return resolve(doc, getattr(request.state, "user_id", None))
+
+
+def require_admin(request: Request) -> None:
+    """403 unless the signed-in user is an effective admin."""
+    if _role(request) != "admin":
+        raise HTTPException(status_code=403, detail="admin role required")
+
+
+def guard_tenant(request: Request, slug: str) -> None:
+    """Tenant-scoped gate: admins anywhere, users only on their own slug.
+
+    Every other case answers exactly what _tenant_or_404 answers for a
+    missing tenant (404, same body) so real-but-forbidden slugs are
+    indistinguishable from nonexistent ones.
+    """
+    role = _role(request)
+    if role == "admin" or role == ("user", slug):
+        return
+    raise HTTPException(status_code=404, detail={"error": f"unknown tenant {slug}"})

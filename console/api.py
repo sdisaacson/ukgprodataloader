@@ -15,7 +15,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, runner, secretsio, sftpupload
+from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, roles, runner, secretsio, sftpupload
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
 
@@ -50,9 +50,13 @@ def _status_payload(status) -> dict:
 
 @api_router.get("/tenants")
 def tenants_list(request: Request):
+    doc = roles.load(Path(request.app.state.roles_file))
+    role = roles.resolve(doc, request.state.user_id)
     tenants = registry.list_tenants(_tenants_root(request))
     out = []
     for tenant in tenants:
+        if role != "admin" and role != ("user", tenant.slug):
+            continue
         status = runner.effective_status(registry.tenant_dir(_tenants_root(request), tenant.slug))
         out.append({
             "slug": tenant.slug,
@@ -61,6 +65,18 @@ def tenants_list(request: Request):
             "status": _status_payload(status),
         })
     return out
+
+
+@api_router.get("/me")
+def me(request: Request):
+    """The signed-in user's role — what the SPA hides, the backend enforces."""
+    doc = roles.load(Path(request.app.state.roles_file))
+    role = roles.resolve(doc, getattr(request.state, "user_id", None))
+    if role == "admin":
+        return {"role": "admin"}
+    if isinstance(role, tuple):
+        return {"role": "user", "tenant": role[1]}
+    return {"role": "none"}
 
 
 class NewTenantRequest(BaseModel):
@@ -72,7 +88,7 @@ class NewTenantRequest(BaseModel):
     password: str = ""
 
 
-@api_router.post("/tenants", status_code=201)
+@api_router.post("/tenants", status_code=201, dependencies=[Depends(roles.require_admin)])
 def tenant_create(request: Request, body: NewTenantRequest = NewTenantRequest()):
     # validate before create_tenant: a failed apply after a successful create
     # would leave a tenant directory without settings
@@ -101,7 +117,7 @@ def _tenant_or_404(request: Request, slug: str):
         raise HTTPException(status_code=404, detail={"error": f"unknown tenant {slug}"})
 
 
-@api_router.get("/tenants/{slug}")
+@api_router.get("/tenants/{slug}", dependencies=[Depends(roles.guard_tenant)])
 def tenant_detail(request: Request, slug: str):
     tenant = _tenant_or_404(request, slug)
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
@@ -146,7 +162,7 @@ def _rowcounts_worker(extracts_root: Path, slug: str) -> None:
         ROWCOUNTING.discard(slug)
 
 
-@api_router.post("/tenants/{slug}/rowcounts", status_code=202)
+@api_router.post("/tenants/{slug}/rowcounts", status_code=202, dependencies=[Depends(roles.guard_tenant)])
 def trigger_rowcounts(request: Request, slug: str):
     """Re-count rows in the background; repeat calls while one is in flight
     are idempotent."""
@@ -185,7 +201,7 @@ def _reconciliation_worker(extracts_root: Path, slug: str) -> None:
         RECONCILING.discard(slug)
 
 
-@api_router.post("/tenants/{slug}/reconciliation", status_code=202)
+@api_router.post("/tenants/{slug}/reconciliation", status_code=202, dependencies=[Depends(roles.guard_tenant)])
 def trigger_reconciliation(request: Request, slug: str):
     """Recompute the cross-file reconciliation on a background thread; repeat
     calls while one is in flight are idempotent."""
@@ -220,7 +236,7 @@ def _tenant_sftp(tenant_dir: Path) -> dict:
     }
 
 
-@api_router.post("/tenants/{slug}/sftp")
+@api_router.post("/tenants/{slug}/sftp", dependencies=[Depends(roles.guard_tenant)])
 def tenant_sftp_update(request: Request, slug: str, body: SftpSettingsRequest):
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
     _tenant_or_404(request, slug)
@@ -262,7 +278,7 @@ def _sftp_worker(tenant_dir: Path, batch: tuple[Path, list] | None) -> None:
         SFTP_UPLOADING.discard(tenant_dir.name)
 
 
-@api_router.post("/tenants/{slug}/sftp/upload", status_code=202)
+@api_router.post("/tenants/{slug}/sftp/upload", status_code=202, dependencies=[Depends(roles.guard_tenant)])
 def trigger_sftp_upload(request: Request, slug: str):
     """Deliver the tenant's exports over SFTP: start the compress job
     (AES-256 zips per table, passphrase emailed to the contact — the Extract
@@ -309,7 +325,7 @@ class RunRequest(BaseModel):
     end_date: str = ""
 
 
-@api_router.post("/tenants/{slug}/run")
+@api_router.post("/tenants/{slug}/run", dependencies=[Depends(roles.guard_tenant)])
 def tenant_run(request: Request, slug: str, body: RunRequest = RunRequest()):
     _tenant_or_404(request, slug)
     settings = appsettings.load_settings(_settings_file(request))
@@ -329,7 +345,7 @@ def tenant_run(request: Request, slug: str, body: RunRequest = RunRequest()):
     return {"state": running.state}
 
 
-@api_router.post("/tenants/{slug}/cancel")
+@api_router.post("/tenants/{slug}/cancel", dependencies=[Depends(roles.guard_tenant)])
 def tenant_cancel(request: Request, slug: str):
     _tenant_or_404(request, slug)
     try:
@@ -349,7 +365,7 @@ class TenantSettingsRequest(BaseModel):
     contact_email: str = ""
 
 
-@api_router.post("/tenants/{slug}/settings")
+@api_router.post("/tenants/{slug}/settings", dependencies=[Depends(roles.guard_tenant)])
 def tenant_settings_update(request: Request, slug: str, body: TenantSettingsRequest = TenantSettingsRequest()):
     _tenant_or_404(request, slug)  # 404 when the tenant does not exist
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
@@ -505,7 +521,7 @@ def _smtp_ready(settings) -> bool:
     return bool(settings.smtp_host and settings.smtp_port and settings.smtp_from)
 
 
-@api_router.get("/tenants/{slug}/files")
+@api_router.get("/tenants/{slug}/files", dependencies=[Depends(roles.guard_tenant)])
 def tenant_files_api(request: Request, slug: str):
     tenant = _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
@@ -550,7 +566,7 @@ class CompressRequest(BaseModel):
     tables: list[str] = []
 
 
-@api_router.post("/tenants/{slug}/compress", status_code=202)
+@api_router.post("/tenants/{slug}/compress", status_code=202, dependencies=[Depends(roles.guard_tenant)])
 def tenant_compress_api(request: Request, slug: str, body: CompressRequest = CompressRequest()):
     _tenant_or_404(request, slug)  # 404 when the tenant does not exist
     settings = appsettings.load_settings(_settings_file(request))
@@ -574,7 +590,7 @@ def tenant_compress_api(request: Request, slug: str, body: CompressRequest = Com
     return {"state": started.state, "batch_id": started.batch_id}
 
 
-@api_router.post("/tenants/{slug}/compressed/delete")
+@api_router.post("/tenants/{slug}/compressed/delete", dependencies=[Depends(roles.guard_tenant)])
 def tenant_compressed_delete_api(request: Request, slug: str):
     import shutil
     _tenant_or_404(request, slug)
@@ -586,7 +602,7 @@ def tenant_compressed_delete_api(request: Request, slug: str):
     return {"ok": True}
 
 
-@api_router.get("/tenants/{slug}/files/download")
+@api_router.get("/tenants/{slug}/files/download", dependencies=[Depends(roles.guard_tenant)])
 def tenant_file_download_api(request: Request, slug: str,
                              batch: str = Query(default=""), name: str = Query(default="")):
     _tenant_or_404(request, slug)
@@ -597,7 +613,7 @@ def tenant_file_download_api(request: Request, slug: str,
     return FileResponse(path, filename=name)
 
 
-@api_router.get("/tenants/{slug}/files/view-meta")
+@api_router.get("/tenants/{slug}/files/view-meta", dependencies=[Depends(roles.guard_tenant)])
 def tenant_file_view_meta(request: Request, slug: str, file: str = Query(default="")):
     _tenant_or_404(request, slug)
     tables_dir = extractfiles.extract_tables_dir(_extracts_root(request), slug)
@@ -607,7 +623,7 @@ def tenant_file_view_meta(request: Request, slug: str, file: str = Query(default
     return {"columns": _numeric_columns_config(path)}
 
 
-@api_router.get("/tenants/{slug}/files/data")
+@api_router.get("/tenants/{slug}/files/data", dependencies=[Depends(roles.guard_tenant)])
 def tenant_file_data_api(request: Request, slug: str, file: str = Query(default="")):
     _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
@@ -644,7 +660,7 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
 from console.appsettings import TLS_MODES, AppSettings  # noqa: E402
 
 
-@api_router.get("/settings")
+@api_router.get("/settings", dependencies=[Depends(roles.require_admin)])
 def app_settings_get(request: Request):
     s = appsettings.load_settings(_settings_file(request))
     return {
@@ -670,7 +686,7 @@ class AppSettingsRequest(BaseModel):
     smtp_password: str = ""  # write-only: blank keeps the saved value
 
 
-@api_router.post("/settings")
+@api_router.post("/settings", dependencies=[Depends(roles.require_admin)])
 def app_settings_update(request: Request, body: AppSettingsRequest = AppSettingsRequest()):
     if not body.extracts_root.strip():
         raise HTTPException(status_code=422, detail={"error": "extracts_root must be non-empty"})

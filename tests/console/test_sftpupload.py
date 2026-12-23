@@ -33,7 +33,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_SLEEP", "30")
     monkeypatch.setenv("CONSOLE_PASSWORD", "pw")
     app = create_app(tenants_root=tmp_path / "tenants", settings_file=tmp_path / "settings.json")
-    app.dependency_overrides[auth.require_auth] = lambda: None
+    # The real auth seam: every request verifies as this admin test user.
+    class _State:
+        is_signed_in = True
+        payload = {"sub": "test-admin"}
+
+    monkeypatch.setenv("ADMIN_USER_IDS", "test-admin")
+    monkeypatch.setattr(auth, "_authenticate", lambda request: _State())
     c = TestClient(app)
     assert c.post("/api/tenants", json=FORM).status_code == 201
     assert c.post("/api/settings", json={
