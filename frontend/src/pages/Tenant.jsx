@@ -25,7 +25,12 @@ function isoDay(offsetDays = 0) {
 function RowCountsCard({ slug, counts, load }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
+  // Per-table roll-up (Company Pay Statements dominates the list): true =
+  // per-file rows hidden under the table's subtotal. Groups start unrolled.
+  const [rolled, setRolled] = useState({});
   const baselineRef = useRef(null);
+
+  const collapsed = (table) => rolled[table] === true;
 
   // counting runs server-side in the background; poll until the manifest's
   // generated_at moves past the one we started from (bounded stop after 60s)
@@ -81,10 +86,18 @@ function RowCountsCard({ slug, counts, load }) {
             {Object.entries(byTable).map(([table, files]) => (
               <Fragment key={table}>
                 <tr>
-                  <td><strong>{table}</strong></td>
+                  <td>
+                    <strong>{table}</strong>{" "}
+                    <button type="button" className="secondary"
+                      style={{ padding: "0 0.45rem", fontSize: "0.8rem", lineHeight: 1.4 }}
+                      title={collapsed(table) ? "Unroll to show per-file counts" : "Roll up to save space"}
+                      onClick={() => setRolled((r) => ({ ...r, [table]: !collapsed(table) }))}
+                    >{collapsed(table) ? "▸" : "▾"}</button>
+                    {collapsed(table) && <small> · {files.length} file{files.length !== 1 ? "s" : ""}</small>}
+                  </td>
                   <td><strong>{(counts.tables[table] ?? 0).toLocaleString()}</strong></td>
                 </tr>
-                {files.map(([name, rows]) => (
+                {!collapsed(table) && files.map(([name, rows]) => (
                   <tr key={name}>
                     <td style={{ paddingLeft: "1.25rem" }}><small>{name}</small></td>
                     <td><small>{rows.toLocaleString()}</small></td>

@@ -23,7 +23,7 @@ table{border-collapse:collapse;width:auto}
 th{color:var(--blue);font-size:0.8rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em}
 th,td{text-align:left;padding:0.3rem 1.5rem 0.3rem 0;border-bottom:1px solid var(--chalk)}
 td{font-feature-settings:"tnum"}
-.card{background:#fff;border:1px solid var(--chalk);border-radius:6px;padding:1rem 1.25rem}
+.card{background:#fff;border:1px solid var(--slate);border-radius:6px;padding:1rem 1.25rem}
 .chip{display:inline-block;padding:0.1rem 0.6rem;border-radius:999px;font-size:0.8rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em}
 .chip.idle{background:var(--chalk);color:var(--slate)}
 .chip.running{background:var(--amber);color:var(--ink)}
@@ -35,7 +35,7 @@ form.row{flex-direction:row;max-width:none}
 .row form{max-width:none}
 .error{color:#b91c1c}
 .saved{color:var(--patina);font-weight:500}
-fieldset{border:1px solid var(--chalk);border-radius:6px;padding:0.75rem 1rem 1rem;margin:0 0 1rem}
+fieldset{border:1px solid var(--slate);border-radius:6px;padding:0.75rem 1rem 1rem;margin:0 0 1rem}
 legend{padding:0 0.4rem;font-weight:600;color:var(--blue);font-size:0.9rem}
 /* Signed-out shell: the Clerk card floats centered on the Paper wall */
 .auth-shell{min-height:100vh;min-height:100svh;display:flex;align-items:center;justify-content:center;padding:1.5rem}

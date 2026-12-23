@@ -13,8 +13,13 @@ export default function Files() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Per-table roll-up (the Company Pay Statements group is the long one):
+  // true = file rows hidden. Groups start unrolled.
+  const [rolled, setRolled] = useState({});
   const pollRef = useRef(null);
   const dialogOpen = compressOpen || deleteOpen;
+
+  const collapsed = (table) => rolled[table] === true;
 
   const load = useCallback(async () => {
     try {
@@ -180,17 +185,24 @@ export default function Files() {
               <tbody key={table}>
                 <tr>
                   <td colSpan={2} style={{ paddingTop: "1.25rem", border: "none" }}>
-                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center",
-                      gap: "0.5rem", cursor: "pointer", color: "var(--ink)" }}>
-                      <input type="checkbox" checked={selected.has(table)}
-                        onChange={() => toggleTable(table)} />
-                      <strong>{table}</strong>
-                      <small>· {entries.length} file{entries.length !== 1 ? "s" : ""}</small>
-                    </label>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      <label style={{ display: "flex", flexDirection: "row", alignItems: "center",
+                        gap: "0.5rem", cursor: "pointer", color: "var(--ink)" }}>
+                        <input type="checkbox" checked={selected.has(table)}
+                          onChange={() => toggleTable(table)} />
+                        <strong>{table}</strong>
+                        <small>· {entries.length} file{entries.length !== 1 ? "s" : ""}</small>
+                      </label>
+                      <button type="button" className="secondary"
+                        style={{ padding: "0 0.45rem", fontSize: "0.85rem", lineHeight: 1.4 }}
+                        title={collapsed(table) ? "Unroll to show the files" : "Roll up to save space"}
+                        onClick={() => setRolled((r) => ({ ...r, [table]: !collapsed(table) }))}
+                      >{collapsed(table) ? "▸" : "▾"}</button>
+                    </div>
                   </td>
                   <td style={{ border: "none" }}></td>
                 </tr>
-                {entries.map((f) => (
+                {!collapsed(table) && entries.map((f) => (
                   <tr key={f.rel}>
                     <td style={{ paddingLeft: "2.5rem" }}>{f.name}</td>
                     <td style={{ textAlign: "right" }} title={`${f.size} bytes`}>{formatBytes(f.size)}</td>

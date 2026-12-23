@@ -149,7 +149,7 @@ function AccessSection() {
   const label = (a) => a.email || a.user_id;
 
   return (
-    <fieldset>
+    <fieldset style={{ marginTop: "2.5rem" }}>
       <legend>Access</legend>
       {error && <p className="error">{error}</p>}
       {access?.clerk_error && (
