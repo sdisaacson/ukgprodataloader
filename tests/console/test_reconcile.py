@@ -342,3 +342,52 @@ def test_rehire_uses_last_hire_date(tables):
     assert ps["only_in_a_values"] == []
     assert [e["value"] for e in ps["expected_in_a"]] == ["900"]
     assert ps["expected_in_a"][0]["hire_date"] == "2026-12-20"
+
+
+def test_delta_marks_fixed_new_recurring(tables):
+    # 101 stays on the roster throughout so it is never a gap
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"],
+                       ["e3", "555", "A", "2020-01-01", "", "BW"]])
+    _jsonl(tables / "company_pay_statements" / "cps.p2.jsonl", ["999"])
+    reconcile.write_reconciliation(tables)
+    first = reconcile.read_reconciliation(tables)
+
+    # second extraction: 555 left the roster (fixed), 888 appeared (new), 999 persists
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"]])
+    _jsonl(tables / "company_pay_statements" / "cps.p3.jsonl", ["888"])
+    reconcile.write_reconciliation(tables)
+    second = reconcile.read_reconciliation(tables)
+
+    assert second["delta_against"] == first["generated_at"]
+    d = second["delta"]["employment_details_vs_pay_statements"]["only_in_a"]
+    assert d["fixed"] == ["555"] and d["new"] == [] and d["recurring"] == []
+    d_b = second["delta"]["employment_details_vs_pay_statements"]["only_in_b"]
+    assert d_b["new"] == ["888"] and d_b["recurring"] == ["999"] and d_b["fixed"] == []
+
+
+def test_first_build_has_no_delta(tables):
+    reconcile.write_reconciliation(tables)
+    report = reconcile.read_reconciliation(tables)
+    assert report["delta_against"] is None
+    for c in report["delta"].values():
+        for side in c.values():
+            assert side == {"new": [], "recurring": [], "fixed": []}
+
+
+def test_corrupt_history_degrades_gracefully(tables):
+    hpath = tables / "reconciliation_history.json"
+    hpath.write_text("{not json", encoding="utf-8")
+    reconcile.write_reconciliation(tables)
+    report = reconcile.read_reconciliation(tables)
+    assert report["delta_against"] is None
+    assert report["ok"] is True  # the build itself is unaffected
+
+
+def test_history_trims_to_thirty(tables):
+    for i in range(31):
+        _jsonl(tables / "company_pay_statements" / "cps.p9.jsonl", [str(700 + i)])
+        reconcile.write_reconciliation(tables)
+    history = json.loads((tables / "reconciliation_history.json").read_text())
+    assert len(history) == 30

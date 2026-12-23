@@ -387,16 +387,78 @@ def reconciliation_path(tables_dir: Path) -> Path:
     return Path(tables_dir) / MANIFEST_NAME
 
 
+HISTORY_NAME = "reconciliation_history.json"
+HISTORY_KEEP = 30
+
+
+def _history_path(tables_dir: Path) -> Path:
+    return Path(tables_dir) / HISTORY_NAME
+
+
+def _load_history(path: Path) -> list:
+    """Past-run records; a corrupt or missing file degrades to no history —
+    the delta is decoration, never a reason to fail the build."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _history_record(report: dict) -> dict:
+    """The compact per-run record deltas compare against: gap value lists per
+    check (bounded by headcount), no aid entries or notes."""
+    return {
+        "generated_at": report["generated_at"],
+        "ok": report["ok"],
+        "files": report["files"],
+        "checks": [{"check": c["check"],
+                    "only_in_a_values": c["only_in_a_values"],
+                    "only_in_b_values": c["only_in_b_values"]}
+                   for c in report["checks"]],
+    }
+
+
+def _delta(prev: dict | None, report: dict) -> dict:
+    """Per check, per side: values new since the previous run, recurring
+    (still present), and fixed (were gaps, are gone). A check unknown to the
+    previous run (id changed) compares against empty sets — nothing leaks."""
+    prev_checks = {c["check"]: c for c in (prev or {}).get("checks", [])}
+    out = {}
+    for c in report["checks"]:
+        sides = {}
+        p = prev_checks.get(c["check"], {})
+        for side in ("only_in_a_values", "only_in_b_values"):
+            cur, was = set(c[side]), set(p.get(side, []))
+            sides[side.replace("_values", "")] = {
+                "new": sorted(cur - was),
+                "recurring": sorted(cur & was),
+                "fixed": sorted(was - cur),
+            }
+        out[c["check"]] = sides
+    return out
+
+
 def write_reconciliation(tables_dir: Path) -> dict | None:
     """Build and persist atomically (tmp + replace); None when the tenant has
-    no tables dir yet."""
+    no tables dir yet. Also appends the run to the per-tenant history and
+    stamps the report with the delta against the previous run — "did the
+    problem get fixed?" survives a vanished gap."""
     tables_dir = Path(tables_dir)
     if not tables_dir.is_dir():
         return None
     report = build_reconciliation(tables_dir)
+    history = _load_history(_history_path(tables_dir))
+    prev = history[-1] if history else None
+    report["delta_against"] = prev.get("generated_at") if prev else None
+    report["delta"] = _delta(prev, report)
+    history.append(_history_record(report))
     tmp = reconciliation_path(tables_dir).with_suffix(".json.tmp")
     tmp.write_text(json.dumps(report), encoding="utf-8")
     os.replace(tmp, reconciliation_path(tables_dir))
+    htmp = _history_path(tables_dir).with_suffix(".json.tmp")
+    htmp.write_text(json.dumps(history[-HISTORY_KEEP:]), encoding="utf-8")
+    os.replace(htmp, _history_path(tables_dir))
     return report
 
 
