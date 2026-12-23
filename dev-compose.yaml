@@ -39,6 +39,10 @@ services:
       # Optional send-time override for the SMTP password saved via the
       # Settings UI (export SMTP_PASSWORD=... before compose up to use it).
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # Dev admin bootstrap (export ADMIN_USER_IDS=<your Clerk user id> before
+      # compose up). Empty by default: a dev stack starts with no admins, and
+      # the first admin grants roles from Settings → Access.
+      ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
     expose:
       - "8000"  # reached through the frontend proxy; publish 127.0.0.1:8000:8000 to debug
     volumes:
