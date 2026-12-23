@@ -109,6 +109,8 @@ function AccessSection() {
   const [query, setQuery] = useState("");
   const [assignTenant, setAssignTenant] = useState("");
   const [error, setError] = useState("");
+  // Click feedback per group: the button moved something, say what moved.
+  const [flash, setFlash] = useState({ admins: "", tenants: "" });
   const firstSearch = useRef(true);
 
   function load() {
@@ -133,15 +135,18 @@ function AccessSection() {
     return () => clearTimeout(id);
   }, [query]);
 
-  async function act(promise) {
+  async function act(promise, area, note) {
     setError("");
     try {
       await promise;
+      if (area) setFlash((f) => ({ ...f, [area]: note }));
       load();
     } catch (e) {
       setError(e.message);
     }
   }
+
+  const label = (a) => a.email || a.user_id;
 
   return (
     <fieldset>
@@ -159,7 +164,7 @@ function AccessSection() {
         <tbody>
           {(access?.admins ?? []).map((a) => (
             <tr key={a.user_id}>
-              <td><code>{a.user_id}</code></td>
+              <td>{a.email ? a.email : <code>{a.user_id}</code>}</td>
               <td>{a.source === "env" ? "via ADMIN_USER_IDS" : "granted here"}</td>
               <td>
                 <button
@@ -167,31 +172,33 @@ function AccessSection() {
                   title={a.source === "env" ? "Remove this id from ADMIN_USER_IDS in the deployment settings" : ""}
                   onClick={() => act(apiFetch("/api/access/admins", {
                     method: "POST", body: { user_id: a.user_id, add: false },
-                  }))}
+                  }), "admins", `${label(a)} is no longer an admin`)}
                 >Remove</button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {flash.admins && <p className="saved">{flash.admins}</p>}
 
       <h2>Tenant access</h2>
       <table>
         <tbody>
           {(access?.assignments ?? []).map((a) => (
             <tr key={a.user_id}>
-              <td><code>{a.user_id}</code></td>
+              <td>{a.email ? a.email : <code>{a.user_id}</code>}</td>
               <td>→ {a.tenant_slug}</td>
               <td>
                 <button onClick={() => act(apiFetch("/api/access/assignments", {
                   method: "POST", body: { user_id: a.user_id, tenant_slug: null },
-                }))}>Unassign</button>
+                }), "tenants", `${label(a)} unassigned from ${a.tenant_slug}`)}>Unassign</button>
               </td>
             </tr>
           ))}
           {!access?.assignments?.length && <tr><td>no tenant users yet</td></tr>}
         </tbody>
       </table>
+      {flash.tenants && <p className="saved">{flash.tenants}</p>}
 
       <h2>Grant access</h2>
       <p>
@@ -212,12 +219,12 @@ function AccessSection() {
           {u.email || u.id}{u.name ? ` — ${u.name}` : ""}{" "}
           <button onClick={() => act(apiFetch("/api/access/admins", {
             method: "POST", body: { user_id: u.id, add: true },
-          }))}>Make admin</button>{" "}
+          }), "admins", `${u.email || u.id} is now an admin`)}>Make admin</button>{" "}
           <button
             disabled={!assignTenant}
             onClick={() => act(apiFetch("/api/access/assignments", {
               method: "POST", body: { user_id: u.id, tenant_slug: assignTenant },
-            }))}
+            }), "tenants", `${u.email || u.id} is now assigned to the ${assignTenant} tenant`)}
           >Assign to {assignTenant || "…"}</button>
         </p>
       ))}

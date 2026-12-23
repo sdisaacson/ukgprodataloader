@@ -91,6 +91,39 @@ class AccessAssignmentRequest(BaseModel):
     tenant_slug: str | None = None
 
 
+def _clerk_user_payload(u) -> dict:
+    addrs = getattr(u, "email_addresses", None) or []
+    primary = getattr(u, "primary_email_address_id", None)
+    email = next((getattr(a, "email_address", "") for a in addrs
+                  if getattr(a, "id", None) == primary), "")
+    if not email and addrs:
+        email = getattr(addrs[0], "email_address", "") or ""
+    name = " ".join(x for x in (getattr(u, "first_name", None),
+                                getattr(u, "last_name", None)) if x)
+    return {"id": str(getattr(u, "id", "")), "email": email, "name": name}
+
+
+def _clerk_emails(user_ids: list[str]) -> dict[str, str]:
+    """Clerk id → primary email, so the Access UI shows people not ids.
+    Best-effort decoration: any failure returns {} and the rows keep their
+    bare ids — revocation must never depend on Clerk being reachable."""
+    ids = [i for i in user_ids if i]
+    if not ids:
+        return {}
+    try:
+        from clerk_backend_api.models import GetUserListRequest
+
+        # The field is `user_id` (a list) despite the singular name; passing
+        # any other spelling is silently dropped by the pydantic model.
+        page = auth.clerk_sdk().users.list(
+            request=GetUserListRequest(user_id=ids, limit=len(ids)))
+        found = page if isinstance(page, list) else getattr(page, "data", [])
+    except Exception:  # noqa: BLE001 — decoration only, same deal as the picker
+        return {}
+    return {u["id"]: u["email"] for u in map(_clerk_user_payload, found)
+            if u["id"] and u["email"]}
+
+
 def _clerk_users(q: str) -> tuple[list[dict], str | None]:
     """Clerk directory lookup for the assignment picker. Degrades gracefully:
     an outage returns an empty list plus the error — revocation of existing
@@ -105,18 +138,7 @@ def _clerk_users(q: str) -> tuple[list[dict], str | None]:
         found = page if isinstance(page, list) else getattr(page, "data", [])
     except Exception as exc:  # noqa: BLE001 — any SDK failure degrades the picker
         return [], f"{type(exc).__name__}: {exc}"
-    out = []
-    for u in found:
-        addrs = getattr(u, "email_addresses", None) or []
-        primary = getattr(u, "primary_email_address_id", None)
-        email = next((getattr(a, "email_address", "") for a in addrs
-                      if getattr(a, "id", None) == primary), "")
-        if not email and addrs:
-            email = getattr(addrs[0], "email_address", "") or ""
-        name = " ".join(x for x in (getattr(u, "first_name", None),
-                                    getattr(u, "last_name", None)) if x)
-        out.append({"id": str(getattr(u, "id", "")), "email": email, "name": name})
-    return out, None
+    return [_clerk_user_payload(u) for u in found], None
 
 
 @api_router.get("/access", dependencies=[Depends(roles.require_admin)])
@@ -128,6 +150,12 @@ def access_overview(request: Request, q: str = ""):
                if a not in env]
     assignments = [{"user_id": k, "tenant_slug": v}
                    for k, v in sorted(doc["assignments"].items())]
+    emails = _clerk_emails([a["user_id"] for a in admins]
+                           + [a["user_id"] for a in assignments])
+    for a in admins:
+        a["email"] = emails.get(a["user_id"], "")
+    for a in assignments:
+        a["email"] = emails.get(a["user_id"], "")
     users, clerk_error = _clerk_users(q)
     return {"admins": admins, "assignments": assignments,
             "users": users, "clerk_error": clerk_error}

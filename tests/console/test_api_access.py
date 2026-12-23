@@ -142,7 +142,12 @@ class _StubClerk:
         class _Users:
             def list(self, *, request):  # mirrors clerk_backend_api keyword-only signature
                 q = request.query
-                return [u for u in known if not q or q in u.email_addresses]
+                users = known
+                # The SDK field is `user_id` (a list) despite the singular name.
+                ids = getattr(request, "user_id", None)
+                if ids:
+                    users = [u for u in users if u.id in set(ids)]
+                return [u for u in users if not q or q in u.email_addresses]
 
         self.users = _Users()
 
@@ -165,8 +170,8 @@ def test_access_shape_and_clerk_degradation(seeded, app, client, monkeypatch):
     body = client.get("/api/access").json()
     assert body["users"] == [{"id": "u_ada", "email": "ada@x.test", "name": "Ada Lovelace"}]
     assert body["clerk_error"] is None
-    assert {"user_id": ADMIN, "source": "env"} in body["admins"]
-    assert {"user_id": USER, "tenant_slug": "retail-department"} in body["assignments"]
+    assert {"user_id": ADMIN, "source": "env", "email": ""} in body["admins"]
+    assert {"user_id": USER, "tenant_slug": "retail-department", "email": ""} in body["assignments"]
 
     def _boom():
         raise RuntimeError("clerk down")
@@ -174,7 +179,29 @@ def test_access_shape_and_clerk_degradation(seeded, app, client, monkeypatch):
     monkeypatch.setattr(auth, "clerk_sdk", _boom)
     body = client.get("/api/access").json()
     assert body["users"] == [] and "clerk down" in body["clerk_error"]
-    assert {"user_id": USER, "tenant_slug": "retail-department"} in body["assignments"]
+    assert {"user_id": USER, "tenant_slug": "retail-department", "email": ""} in body["assignments"]
+
+
+def test_access_overview_resolves_emails(seeded, app, client, monkeypatch):
+    """The Access UI shows people, not Clerk ids: assignments and file admins
+    carry the primary email resolved from Clerk; ids unknown to Clerk degrade
+    to an empty email but the row stays (revocation must not need Clerk)."""
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setenv("ADMIN_USER_IDS", ADMIN)
+    roles.save(app.state.roles_file, {
+        "admins": ["u_jane"],
+        "assignments": {"u_jane": "retail-department", "u_ghost": "acme"},
+    })
+    monkeypatch.setattr(auth, "clerk_sdk",
+                        lambda: _StubClerk(_StubUser("u_jane", "jane@hitechlowlife.com")))
+    body = client.get("/api/access").json()
+    by_id = {a["user_id"]: a for a in body["assignments"]}
+    assert by_id["u_jane"]["email"] == "jane@hitechlowlife.com"
+    assert by_id["u_ghost"]["email"] == ""
+    file_admin = next(a for a in body["admins"] if a["user_id"] == "u_jane")
+    assert file_admin["email"] == "jane@hitechlowlife.com"
+    env_admin = next(a for a in body["admins"] if a["source"] == "env")
+    assert env_admin["email"] == ""
 
 
 def test_add_remove_admin_roundtrip(seeded, client, monkeypatch):
