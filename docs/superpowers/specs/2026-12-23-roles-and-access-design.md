@@ -91,7 +91,9 @@ UI-removed admins on every restart.)*
 ## Backend
 
 New module `console/roles.py` (mirrors `appsettings.py` patterns):
-- `load(path) / save(doc)` (atomic), `DOC_PATH = config.CONSOLE_DIR / "roles.json"`.
+- `load(path) / save(doc)` (atomic); the path comes from `config.ROLES_FILE`
+  (overridable via the `ROLES_FILE` env var — the compose files point it into
+  the roles-data named volume) and travels on `app.state.roles_file`.
 - `seed_from_env(doc)` — union `ADMIN_USER_IDS`.
 - `resolve(doc, user_id) -> "admin" | TenantRole(slug) | None`.
 
@@ -183,9 +185,11 @@ slug>`. Role `none`: existing 401 JSON.
 1. Set `ADMIN_USER_IDS=<your Clerk user id>` in the Coolify env for the
    deployment. This is authoritative for its ids: removing an id there
    revokes that admin on the next deploy.
-2. Add Persistent Storage for `/app/console/roles.json` so roles granted in
-   the Access UI survive redeploys (the file is created and env-seeded on
-   first boot if absent).
+2. Roles storage is already wired in the compose files: `ROLES_FILE=/data/roles.json`
+   with a named `roles-data` volume, which survives redeploys (Coolify recreates
+   the deploy directory, so a bind like `./console/roles.json` would be wiped)
+   and is scoped per app, keeping the two instances' role stores independent.
+   No Coolify Persistent Storage step needed for roles.
 3. Sign in → Settings → Access: search yourself by email to confirm admin,
    then assign tenant users (role: assign to their tenant).
 4. Spot-check the matrix with two browser profiles: an admin sees

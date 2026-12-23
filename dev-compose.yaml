@@ -55,11 +55,12 @@ services:
       # lost when the container is recreated.
       # - ./console/settings.json:/app/console/settings.json
       # - ./console/smtp.secrets.json:/app/console/smtp.secrets.json
-      # Role assignments (Access section) live in console/roles.json — same
-      # pre-create rule. Bootstrap yourself as the first admin with
-      # ADMIN_USER_IDS=<your Clerk user id> (clerk.env or the environment);
-      # the file persists roles granted later in the Settings → Access UI.
-      # - ./console/roles.json:/app/console/roles.json
+      # Role assignments (Settings → Access) default to console/roles.json in
+      # the repo checkout, which persists across dev restarts — no mount
+      # needed. The production composes set ROLES_FILE=/data/roles.json and
+      # mount the named roles-data volume instead; override ROLES_FILE here
+      # if you want dev roles to live elsewhere. Bootstrap yourself as the
+      # first admin with ADMIN_USER_IDS=<your Clerk user id>.
 
   frontend:
     build: ./frontend

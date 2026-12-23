@@ -27,6 +27,12 @@ services:
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
+      # Role assignments (Settings → Access) live here, inside the named
+      # roles-data volume: named volumes survive redeploys (Coolify recreates
+      # the deploy directory, so a bind like ./console/roles.json would be
+      # silently wiped). Coolify scopes volumes to this app's project name,
+      # so datarescue's role store is independent of archiving's.
+      ROLES_FILE: /data/roles.json
       # Optional send-time override for the SMTP password saved via the
       # Settings UI (set it in Coolify's environment instead of relying on
       # the shell export this default allows).
@@ -41,6 +47,7 @@ services:
       # tenants/secrets/archives.
       - ./console/tenants:/app/console/tenants:Z
       - ./console/extracts:/app/console/extracts:Z
+      - roles-data:/data
       # Settings persist only if the host files are mounted. Pre-create them
       # BEFORE the first `compose up` (mounting a missing path makes the
       # engine create a directory there and the backend crashes at boot):
@@ -62,3 +69,9 @@ services:
       # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:
       - backend
+
+# Declared so compose creates it; Coolify persists named volumes across
+# redeploys and scopes them to this app's project name (independent of the
+# archiving app's roles-data).
+volumes:
+  roles-data:

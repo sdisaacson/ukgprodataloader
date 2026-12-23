@@ -24,6 +24,12 @@ services:
     environment:
       CONSOLE_HOST: 0.0.0.0
       CONSOLE_PORT: "8000"
+      # Role assignments (Settings → Access) live here, inside the named
+      # roles-data volume: named volumes survive redeploys (Coolify recreates
+      # the deploy directory, so a bind like ./console/roles.json would be
+      # silently wiped). Each compose file gets its own volume, so the two
+      # instances keep independent role stores.
+      ROLES_FILE: /data/roles.json
       # Optional send-time override for the SMTP password saved via the
       # Settings UI (export SMTP_PASSWORD=... before compose up to use it).
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
@@ -34,6 +40,7 @@ services:
       # every gated request 500s with PermissionError).
       - ./console/tenants:/app/console/tenants:Z
       - ./console/extracts:/app/console/extracts:Z
+      - roles-data:/data
       # Settings persist only if the host files are mounted. Pre-create them
       # BEFORE the first `compose up` (mounting a missing path makes the
       # engine create a directory there and the backend crashes at boot):
@@ -61,3 +68,8 @@ services:
       # the entrypoint reads CLERK_PUBLISHABLE_KEY
     depends_on:
       - backend
+
+# Declared so `podman/docker compose up` creates it; Coolify persists named
+# volumes across redeploys and scopes them to this app's project name.
+volumes:
+  roles-data:

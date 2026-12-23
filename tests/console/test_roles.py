@@ -53,3 +53,16 @@ def test_app_state_roles_file(tmp_path):
 def test_app_state_roles_file_default():
     app = create_app()
     assert app.state.roles_file == config.ROLES_FILE
+
+
+def test_roles_file_env_override(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("ROLES_FILE", "/data/roles.json")
+    importlib.reload(config)
+    try:
+        assert config.ROLES_FILE == importlib.import_module("pathlib").Path("/data/roles.json")
+    finally:
+        monkeypatch.delenv("ROLES_FILE")
+        importlib.reload(config)
+    assert config.ROLES_FILE == config.CONSOLE_DIR / "roles.json"
