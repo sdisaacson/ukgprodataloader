@@ -147,7 +147,8 @@ function exportReconciliationXls(slug, report) {
     a: c.a_count, b: c.b_count, matched: c.matched,
     missA: c.only_in_a, missB: c.only_in_b,
     missingFiles: c.missing.join(", "),
-    status: c.ok ? "OK" : "GAPS",
+    status: c.ok ? "OK" : (c.a_rows != null && c.a_rows !== c.b_rows
+      ? `GAPS — rows ${c.a_rows} vs ${c.b_rows}` : "GAPS"),
   }));
   const summary = [
     [`Reconciliation report — ${slug}`],
@@ -216,7 +217,7 @@ function exportReconciliationXls(slug, report) {
     for (const e of c.expected_in_a || []) {
       valueRows.push([label, "expected — recent hire, not yet payable", e.value,
         "employee_employment_details (roster)", "", e.value, e.name || "",
-        "A", e.hire_date || "", ""]);
+        "A", e.start_date || e.hire_date || "", ""]);
     }
     const advice = CHECK_ADVICE[c.check];
     const extra = [];
@@ -343,6 +344,11 @@ function ReconciliationCard({ slug, report, load }) {
                     <td>
                       {CHECK_LABELS[c.check] || c.check}
                       <br /><small>{c.a_label} ↔ {c.b_label}</small>
+                      {c.a_rows != null && c.a_rows !== c.b_rows && (
+                        <small style={{ color: "var(--amber)" }}>
+                          <br />⚠ row counts differ: {c.a_rows} vs {c.b_rows}
+                          {" "}(duplicate or missing rows)</small>
+                      )}
                       {c.missing.length > 0 && (
                         <><br /><small>missing files: {c.missing.join(", ")}</small>
                         <br /><small>💡 Re-run the pipeline with those tables

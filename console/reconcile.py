@@ -143,6 +143,23 @@ def build_reconciliation(tables_dir: Path) -> dict:
             ps_check["only_in_a"] = len(ps_check["only_in_a_values"])
             ps_check["ok"] = (not ps_check["missing"] and not ps_check["only_in_a"]
                               and not ps_check["only_in_b"])
+    # employee_employment_details and person_details must carry the same ROW
+    # count: value sets can still agree when one side has duplicate rows.
+    person_check = next((c for c in checks
+                         if c["check"] == "employment_details_vs_person_details"),
+                        None)
+    if person_check and not person_check["missing"]:
+        def _count_rows(table: str) -> int:
+            n = 0
+            for rel in files_by_table.get(table, []):
+                for _row in _iter_rows(tables_dir, rel, errors):
+                    n += 1
+            return n
+        a_rows, b_rows = _count_rows(EMPLOYMENT), _count_rows(PERSON)
+        person_check["a_rows"] = a_rows
+        person_check["b_rows"] = b_rows
+        if a_rows != b_rows:
+            person_check["ok"] = False
     missing_values: set = set()
     deductions_missing: set = set()
     for c in checks:
@@ -312,12 +329,17 @@ def _pay_statement_facts(tables_dir: Path, files_by_table: dict,
 def _expected_recent_hires(tables_dir: Path, files_by_table: dict,
                            values: set, errors: list) -> tuple[set, list]:
     """Classify roster employees absent from Company Pay Statements: an ACTIVE
-    employee whose (re)hire date is later than every covered pay date of their
-    pay group was not yet payable in the covered window — expected, not a gap.
-    The hire anchor is last_hire_date when present (rehires), else
-    original_hire_date. Anything unjudgeable — inactive, unknown hire date, or
-    a pay group with no covered pay dates — stays a hard gap. Returns
-    (expected value set, entries); the caller prunes its gap list."""
+    employee who was not yet payable in the covered window — expected, not a
+    gap. Payability anchors on the first present of job_start_date (first day
+    reporting for the job) → date_in_job → employee_status_start_date; UKG
+    exports today carry date_in_job, so that is the effective anchor. With no
+    start date at all the employee has not reported when they can start and
+    cannot have been paid — expected, but only when genuinely recent (rehire
+    after every covered date of their pay group); an old employee with no
+    start date is a data problem and stays a hard gap. Anything unjudgeable —
+    inactive, no start date and no recent rehire, or a pay group with no
+    covered pay dates — stays a hard gap. Returns (expected value set,
+    entries); the caller prunes its gap list."""
     if not values:
         return set(), []
     roster: dict = {}
@@ -355,20 +377,44 @@ def _expected_recent_hires(tables_dir: Path, files_by_table: dict,
         row = roster[num]
         if (_norm(row.get("employee_status_code")) or "").upper() != "A":
             continue
-        hire = _norm(row.get("last_hire_date")) or _norm(row.get("original_hire_date"))
-        if not hire:
-            continue
         grp = _norm(row.get("pay_group_code")) or ""
         dates = sorted(set(dates_by_group.get(grp, [])))
-        if not dates or hire <= dates[-1]:
+        if not dates:
             continue
-        note = f"hired {hire}; {grp or 'paygroup'} coverage ends {dates[-1]}"
+        # Start-date anchor, first present wins; hire dates are NOT start
+        # dates — an employee with none of these has not reported a start
+        # date and cannot have been paid yet.
+        start = ""
+        for col in ("job_start_date", "date_in_job",
+                    "employee_status_start_date"):
+            start = _norm(row.get(col))
+            if start:
+                break
+        last_hire = (_norm(row.get("last_hire_date"))
+                     or _norm(row.get("original_hire_date")) or "")
         est = next_estimate(dates)
+        if not start:
+            # No reported start date: expected only if hired after the
+            # covered window; otherwise unexplainable — a hard gap.
+            if not last_hire or last_hire <= dates[-1]:
+                continue
+            note = (f"hired {last_hire} but has not reported a start date; "
+                    f"{grp or 'paygroup'} coverage ends {dates[-1]}")
+            if est:
+                note += f"; first pay ~{est}"
+            expected.add(num)
+            entries.append({"value": num, "name": "", "hire_date": last_hire,
+                            "start_date": "", "paygroup": grp, "note": note})
+            continue
+        if start <= dates[-1]:
+            continue  # on the job before coverage ended: should have been paid
+        note = (f"hired {last_hire or start}, starts {start}; "
+                f"{grp or 'paygroup'} coverage ends {dates[-1]}")
         if est:
             note += f"; first pay ~{est}"
         expected.add(num)
-        entries.append({"value": num, "name": "", "hire_date": hire,
-                        "paygroup": grp, "note": note})
+        entries.append({"value": num, "name": "", "hire_date": last_hire or start,
+                        "start_date": start, "paygroup": grp, "note": note})
     if entries:  # names via the person index, bounded by the expected count
         ids = {_norm(roster[e["value"]].get("employee_id")) or "" for e in entries}
         names: dict = {}

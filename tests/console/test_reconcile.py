@@ -258,7 +258,8 @@ def test_employment_side_is_consistently_first(tables):
 
 
 EMP_COLS = ["employee_id", "employee_number", "employee_status_code",
-            "original_hire_date", "last_hire_date", "pay_group_code"]
+            "original_hire_date", "last_hire_date", "pay_group_code",
+            "job_start_date"]
 
 
 def _emp_rows(td, rows):
@@ -391,3 +392,52 @@ def test_history_trims_to_thirty(tables):
         reconcile.write_reconciliation(tables)
     history = json.loads((tables / "reconciliation_history.json").read_text())
     assert len(history) == 30
+
+
+def test_date_in_job_anchors_expected(tables):
+    # rehired 2026-12-01 but job starts 2026-12-20 (vacation): not yet payable
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"],
+                       ["e9", "900", "A", "2015-03-01", "2026-12-01", "BW", "2026-12-20"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == []
+    entry = ps["expected_in_a"][0]
+    assert entry["start_date"] == "2026-12-20"   # the job start anchors, not the rehire
+    assert entry["hire_date"] == "2026-12-01"
+    assert "2026-12-15" in entry["note"]
+
+
+def test_empty_start_date_recent_hire_expected(tables):
+    # hired, but has not reported a start date: cannot have been paid yet
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"],
+                       ["e9", "900", "A", "2026-12-20", "2026-12-20", "BW", ""]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == []
+    entry = ps["expected_in_a"][0]
+    assert entry["start_date"] == ""
+    assert "start date" in entry["note"]
+
+
+def test_empty_start_date_old_hire_stays_gap(tables):
+    # an OLD employee with no start date is a data problem, not an expected hire
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"],
+                       ["e9", "900", "A", "2019-05-01", "2019-05-01", "BW", ""]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_person_row_count_mismatch_fails_check(tables):
+    # sets match but person_details carries a duplicate row: counts must agree
+    _csv(tables / "person_details" / "person_details.csv",
+         ["employee_id", "first_name", "last_name"],
+         [["e1", "Ann", "Lee"], ["e2", "Bob", "Ng"], ["e1", "Ann", "Dup"]])
+    report = reconcile.build_reconciliation(tables)
+    c = _checks(report)["employment_details_vs_person_details"]
+    assert c["only_in_a"] == 0 and c["only_in_b"] == 0          # sets agree
+    assert c["a_rows"] == 2 and c["b_rows"] == 3
+    assert c["ok"] is False and report["ok"] is False
