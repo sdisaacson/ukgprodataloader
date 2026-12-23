@@ -150,7 +150,11 @@ def row_counts_stale(tables_dir: Path) -> bool:
 def format_bytes(n: int | float) -> str:
     """Human-readable size, 1024-based with SI labels: 512 B, 5.0 MB, 3.2 GB."""
     size = float(n)
-    for unit in _UNITS:
-        if size < 1024 or unit == "TB":
+    # Destructure so the terminal-unit return is unconditional and provable:
+    # a re-ordered _UNITS can no longer make this fall off the end as None.
+    *small_units, last = _UNITS
+    for unit in small_units:
+        if size < 1024:
             return f"{size:,.0f} {unit}" if unit == "B" else f"{size:,.1f} {unit}"
         size /= 1024
+    return f"{size:,.0f} {last}" if last == "B" else f"{size:,.1f} {last}"

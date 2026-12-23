@@ -42,6 +42,8 @@ def last_page_from_links(links: dict) -> int | None:
         return None
     try:
         values = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("page")
+        if not values:
+            return None
         return int(values[0])
     except (TypeError, ValueError):
         return None

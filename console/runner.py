@@ -434,7 +434,7 @@ def cancel_run(*, tenants_root: Path, slug: str) -> RunStatus:
         handle.cancelled = True
         _kill_group(handle.popen.pid, signal.SIGTERM)
         return read_status(tenant_dir)
-    if status.state != "running" or not pid_alive(status.pid):
+    if status.state != "running" or status.pid is None or not pid_alive(status.pid):
         raise RunError("not-running", f"tenant {slug} is not running")
     # Orphan path: no handle (e.g. after a restart); finish the kill ourselves.
     _kill_group(status.pid, signal.SIGTERM)
