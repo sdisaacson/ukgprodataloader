@@ -213,6 +213,11 @@ function exportReconciliationXls(slug, report) {
     for (const v of c.only_in_b_values || c.only_in_b_sample || []) {
       valueRows.push(aidRow(c.check, label, "right — not in left", v));
     }
+    for (const e of c.expected_in_a || []) {
+      valueRows.push([label, "expected — recent hire, not yet payable", e.value,
+        "employee_employment_details (roster)", "", e.value, e.name || "",
+        "A", e.hire_date || "", ""]);
+    }
     const advice = CHECK_ADVICE[c.check];
     const extra = [];
     if (advice) {
@@ -286,6 +291,22 @@ function ReconciliationCard({ slug, report, load }) {
     }
   }
 
+  const deltaCount = report && report.delta
+    ? Object.values(report.delta).reduce((acc, sides) => {
+        for (const s of Object.values(sides)) {
+          acc.new += s.new.length;
+          acc.recurring += s.recurring.length;
+          acc.fixed += s.fixed.length;
+        }
+        return acc;
+      }, { new: 0, recurring: 0, fixed: 0 })
+    : null;
+  const fixedValues = report && report.delta
+    ? Object.entries(report.delta).flatMap(([check, sides]) =>
+        Object.values(sides).flatMap((s) =>
+          s.fixed.map((v) => `${v} (${(CHECK_LABELS[check] || check).replace("Employment Details ↔ ", "")})`)))
+    : [];
+
   return (
     <>
       <h2>Data Reconciliation</h2>
@@ -297,6 +318,19 @@ function ReconciliationCard({ slug, report, load }) {
                 ? "✅ Every employee number and employee_id reconciles across the exported files."
                 : "❌ Gaps found between the exported files — see the checks below."}
             </p>
+            {report.delta && (
+              report.delta_against ? (
+                <p><small>
+                  vs last run ({report.delta_against.slice(0, 19).replace("T", " ")}):{" "}
+                  <strong>{deltaCount.new} new</strong> ·{" "}
+                  <strong>{deltaCount.recurring} recurring</strong> ·{" "}
+                  <strong style={{ color: "var(--patina)" }}>{deltaCount.fixed} fixed</strong>
+                  {fixedValues.length > 0 && <> — fixed: {fixedValues.join(", ")}</>}
+                </small></p>
+              ) : (
+                <p><small>no previous reconciliation to compare against.</small></p>
+              )
+            )}
             <table>
               <thead>
                 <tr>
@@ -325,6 +359,15 @@ function ReconciliationCard({ slug, report, load }) {
                       )}
                       {c.only_in_a > 0 && CHECK_ADVICE[c.check] && (
                         <><br /><small>💡 {CHECK_ADVICE[c.check].a}</small></>
+                      )}
+                      {(c.expected_in_a || []).length > 0 && (
+                        <small style={{ color: "var(--patina)", wordBreak: "break-all" }}>
+                          {c.expected_in_a.map((e) => (
+                            <span key={e.value} style={{ display: "block" }}>
+                              expected: {e.value}{e.name ? ` — ${e.name}` : ""} · {e.note}
+                            </span>
+                          ))}
+                        </small>
                       )}
                     </td>
                     <td>
