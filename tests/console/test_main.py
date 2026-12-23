@@ -63,7 +63,7 @@ def test_estimate_web_surface_stays_gone(tmp_path):
     assert c.post("/api/tenants/retail-department/estimate", json={}).status_code == 404
 
 
-def test_metrics_gate_accepts_websocket_handshake(monkeypatch):
+def test_metrics_gate_accepts_websocket_handshake(monkeypatch, tmp_path):
     """The marimo kernel rides a websocket whose handshake carries the same
     __session cookie. Starlette's Request asserts scope type == "http", so the
     gate must lend the websocket scope an http type before verifying —
@@ -87,11 +87,11 @@ def test_metrics_gate_accepts_websocket_handshake(monkeypatch):
     scope = {"type": "websocket", "path": "/metrics/ws",
              "headers": [(b"cookie", b"__session=valid.token.here")],
              "query_string": b"session_id=s_1", "scheme": "ws", "subprotocols": []}
-    asyncio.run(_ClerkGate(inner)(scope, receive, send))
+    asyncio.run(_ClerkGate(inner, roles_file=tmp_path / "roles.json")(scope, receive, send))
     assert accepted == ["websocket"]
 
 
-def test_metrics_gate_rejects_signed_out_websocket(monkeypatch):
+def test_metrics_gate_rejects_signed_out_websocket(monkeypatch, tmp_path):
     """Without a session the kernel socket closes (1008), not 500s or passes."""
     from console import auth
     from console.app import _ClerkGate
@@ -110,5 +110,5 @@ def test_metrics_gate_rejects_signed_out_websocket(monkeypatch):
         is_signed_in=False, payload=None))
     scope = {"type": "websocket", "path": "/metrics/ws",
              "headers": [], "query_string": b"", "scheme": "ws", "subprotocols": []}
-    asyncio.run(_ClerkGate(inner)(scope, receive, send))
+    asyncio.run(_ClerkGate(inner, roles_file=tmp_path / "roles.json")(scope, receive, send))
     assert sent == [{"type": "websocket.close", "code": 1008}]

@@ -8,6 +8,7 @@ behind an ASGI-level gate that verifies the same token (see _ClerkGate).
 """
 
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
-from console import api, auth, config, ogimage
+from console import api, auth, config, ogimage, roles
 
 
 class _ClerkGate:
@@ -27,8 +28,9 @@ class _ClerkGate:
     (the browser sends cookies on the websocket handshake).
     """
 
-    def __init__(self, inner):
+    def __init__(self, inner, roles_file: Path):
         self.inner = inner
+        self.roles_file = roles_file
 
     async def __call__(self, scope, receive, send):
         proto = scope["type"]  # "http" | "websocket", before any rewrite
@@ -65,6 +67,27 @@ class _ClerkGate:
             return
         if proto == "websocket":
             print("metrics gate: websocket accepted", flush=True)
+        else:
+            # Role scoping (roles.json): admins roam any tenant; users are
+            # forced onto their own dashboard; unassigned users are locked
+            # out. Websocket kernel sessions are not re-checked — they belong
+            # to a page view that was already gated here.
+            role = roles.resolve(
+                roles.load(self.roles_file),
+                (state.payload or {}).get("sub"))
+            if role != "admin":
+                if not isinstance(role, tuple):
+                    await JSONResponse(
+                        status_code=401, content={"error": "unauthorized"}
+                    )(scope, receive, send)
+                    return
+                slug = role[1]
+                params = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+                if params.get("tenant") != [slug]:
+                    params["tenant"] = [slug]
+                    target = f"{scope['path']}?{urlencode(params, doseq=True)}"
+                    await RedirectResponse(target, status_code=302)(scope, receive, send)
+                    return
         await self.inner(scope, receive, send)
 
 
@@ -150,6 +173,6 @@ def create_app(
         builder = builder.with_app(
             path="/", root=str(config.REPO_ROOT / "metrics_dashboard.py")
         )
-        app.mount("/metrics", _ClerkGate(builder.build()))
+        app.mount("/metrics", _ClerkGate(builder.build(), roles_file=roles_file))
 
     return app
