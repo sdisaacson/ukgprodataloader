@@ -33,16 +33,28 @@ problem stays visible instead of silently vanishing.
 - `CHECKS`: first tuple becomes
   `("employment_details_vs_pay_statements", EMPLOYMENT, "employee_number", PAGE_TABLE, "employeenumber")`.
 - **Expected-missing classification.** For `only_in_a` values of that check
-  (roster employees absent from Pay Statements): resolve status,
-  `original_hire_date`, and paygroup (Employment Details row; paygroup from
+  (roster employees absent from Pay Statements): resolve status, hire dates,
+  start dates, and paygroup (Employment Details row; paygroup from
   Pay Register when the roster lacks it). Expected iff the employee is ACTIVE
-  and every covered pay date for their paygroup precedes the hire date —
-  they could not have been paid in the covered window yet. The entry moves to
-  a per-check `expected_in_a` list
-  (`{value, name, hire_date, paygroup, note}`); it no longer fails the check.
-  Terminated employees, unknown hire dates, or hires older than coverage stay
-  hard gaps in `only_in_a`. Column spellings verified against real exports at
+  and was not yet payable in the covered window. Payability anchors on the
+  first present of `job_start_date` → `date_in_job` →
+  `employee_status_start_date` (UKG exports today carry `date_in_job`, so
+  that is the effective anchor; `job_start_date` is the first day reporting
+  for the job and wins when UKG starts exporting it). With no start date at
+  all the employee has not reported when they can start and cannot have been
+  paid — expected, but only when `last_hire_date` is later than every covered
+  pay date of their paygroup; an old employee with no start date is a data
+  problem. The entry moves to a per-check `expected_in_a` list
+  (`{value, name, hire_date, start_date, paygroup, note}`); it no longer
+  fails the check. Terminated employees, employees with no start date and no
+  recent rehire, and start dates older than coverage stay hard gaps in
+  `only_in_a`. Column spellings verified against real exports at
   implementation time.
+- **Roster row-count invariant.** `employee_employment_details` and
+  `person_details` must agree on row count, not just on the value set: value
+  sets can match while one side carries duplicate rows. The
+  `employment_details_vs_person_details` check gains `a_rows`/`b_rows` and
+  fails when they differ.
 - **History + delta.** `reconciliation_history.json` beside
   `reconciliation.json`: one compact record per build (generated_at, files,
   per-check value lists, ok), last 30 kept. `build_reconciliation` computes a
@@ -62,8 +74,10 @@ problem stays visible instead of silently vanishing.
 ## Non-goals
 
 - No history browser page; no delta vs runs older than the previous one; no
-  rehire-date modeling (`original_hire_date` only); no changes to the
-  reconciliation API routes' shapes beyond additive fields.
+  changes to the reconciliation API routes' shapes beyond additive fields.
+  (Superseded amendment, recorded here because the non-goal named it: the
+  original `original_hire_date`-only hire anchor was replaced by the
+  start-date chain above per the user's UKG date semantics.)
 
 ## Left to the builder
 
