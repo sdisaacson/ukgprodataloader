@@ -131,6 +131,18 @@ def build_reconciliation(tables_dir: Path) -> dict:
             "missing": missing,
             "ok": not missing and not only_a and not only_b,
         })
+    ps_check = next((c for c in checks
+                     if c["check"] == "employment_details_vs_pay_statements"), None)
+    if ps_check and ps_check["only_in_a_values"]:
+        expected_values, expected_entries = _expected_recent_hires(
+            tables_dir, files_by_table, set(ps_check["only_in_a_values"]), errors)
+        if expected_values:
+            ps_check["expected_in_a"] = expected_entries
+            ps_check["only_in_a_values"] = [v for v in ps_check["only_in_a_values"]
+                                            if v not in expected_values]
+            ps_check["only_in_a"] = len(ps_check["only_in_a_values"])
+            ps_check["ok"] = (not ps_check["missing"] and not ps_check["only_in_a"]
+                              and not ps_check["only_in_b"])
     missing_values: set = set()
     deductions_missing: set = set()
     for c in checks:
@@ -295,6 +307,80 @@ def _pay_statement_facts(tables_dir: Path, files_by_table: dict,
             else "no deduction lines on statement",
         }
     return facts
+
+
+def _expected_recent_hires(tables_dir: Path, files_by_table: dict,
+                           values: set, errors: list) -> tuple[set, list]:
+    """Classify roster employees absent from Company Pay Statements: an ACTIVE
+    employee whose (re)hire date is later than every covered pay date of their
+    pay group was not yet payable in the covered window — expected, not a gap.
+    The hire anchor is last_hire_date when present (rehires), else
+    original_hire_date. Anything unjudgeable — inactive, unknown hire date, or
+    a pay group with no covered pay dates — stays a hard gap. Returns
+    (expected value set, entries); the caller prunes its gap list."""
+    if not values:
+        return set(), []
+    roster: dict = {}
+    for rel in files_by_table.get(EMPLOYMENT, []):
+        for row in _iter_rows(tables_dir, rel, errors):
+            num = _norm(row.get("employee_number"))
+            if num in values and num not in roster:
+                roster[num] = row
+    if not roster:
+        return set(), []
+    dates_by_group: dict = {}
+    for rel in files_by_table.get(PAY_REGISTER, []):
+        for row in _iter_rows(tables_dir, rel, errors):
+            grp = _norm(row.get("pay_group"))
+            paydate = _norm(row.get("pay_date"))
+            if grp and paydate:
+                dates_by_group.setdefault(grp, []).append(paydate)
+
+    def next_estimate(dates: list) -> str:
+        """Next pay date ≈ the last covered interval carried forward."""
+        uniq = sorted(set(dates))
+        if len(uniq) < 2:
+            return ""
+        try:
+            from datetime import date
+
+            a, b = date.fromisoformat(uniq[-2][:10]), date.fromisoformat(uniq[-1][:10])
+            return str(b + (b - a))
+        except ValueError:
+            return ""
+
+    expected: set = set()
+    entries: list = []
+    for num in sorted(roster):
+        row = roster[num]
+        if (_norm(row.get("employee_status_code")) or "").upper() != "A":
+            continue
+        hire = _norm(row.get("last_hire_date")) or _norm(row.get("original_hire_date"))
+        if not hire:
+            continue
+        grp = _norm(row.get("pay_group_code")) or ""
+        dates = sorted(set(dates_by_group.get(grp, [])))
+        if not dates or hire <= dates[-1]:
+            continue
+        note = f"hired {hire}; {grp or 'paygroup'} coverage ends {dates[-1]}"
+        est = next_estimate(dates)
+        if est:
+            note += f"; first pay ~{est}"
+        expected.add(num)
+        entries.append({"value": num, "name": "", "hire_date": hire,
+                        "paygroup": grp, "note": note})
+    if entries:  # names via the person index, bounded by the expected count
+        ids = {_norm(roster[e["value"]].get("employee_id")) or "" for e in entries}
+        names: dict = {}
+        for rel in files_by_table.get(PERSON, []):
+            for row in _iter_rows(tables_dir, rel, errors):
+                eid = _norm(row.get("employee_id"))
+                if eid in ids:
+                    names[eid] = _join_name(row.get("first_name"), row.get("last_name"))
+        for e in entries:
+            eid = _norm(roster[e["value"]].get("employee_id")) or ""
+            e["name"] = names.get(eid, "")
+    return expected, entries
 
 
 def reconciliation_path(tables_dir: Path) -> Path:

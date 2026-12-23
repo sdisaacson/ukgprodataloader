@@ -255,3 +255,90 @@ def test_employment_side_is_consistently_first(tables):
     # statements-only 101,999 -> b.
     assert ps["only_in_a_values"] == ["555"]
     assert ps["only_in_b_values"] == ["101", "999"]
+
+
+EMP_COLS = ["employee_id", "employee_number", "employee_status_code",
+            "original_hire_date", "last_hire_date", "pay_group_code"]
+
+
+def _emp_rows(td, rows):
+    _csv(td / "employee_employment_details" / "employee_employment_details.csv",
+         EMP_COLS, rows)
+
+
+def _reg_rows(td, rows):
+    _csv(td / "pay_register" / "pay_register.csv",
+         ["employee_number", "pay_group", "pay_date"], rows)
+
+
+def _flip_check(report):
+    return _checks(report)["employment_details_vs_pay_statements"]
+
+
+def test_recent_hire_expected_not_gap(tables):
+    # active, hired 2026-12-20; paygroup BW covered only through 2026-12-15.
+    # 101 stays on the roster so the statements side reconciles cleanly.
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+                       ["e2", "101", "A", "2019-05-01", "", "BW"],
+               ["e9", "900", "A", "2026-12-20", "2026-12-20", "BW"]])
+    _reg_rows(tables, [["100", "BW", "2026-11-30"], ["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == []          # not a hard gap anymore
+    assert [e["value"] for e in ps["expected_in_a"]] == ["900"]
+    entry = ps["expected_in_a"][0]
+    assert entry["hire_date"] == "2026-12-20" and entry["paygroup"] == "BW"
+    assert "2026-12-15" in entry["note"] and "900" == entry["value"]
+    assert ps["ok"] is True                       # expected entries never fail
+
+
+def test_hire_before_coverage_stays_gap(tables):
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "A", "2020-01-01", "2020-01-01", "BW"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_terminated_never_paid_stays_gap(tables):
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "T", "2019-05-01", "", "BW"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_unknown_hire_date_stays_gap(tables):
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "A", "", "", "BW"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_no_usable_pay_dates_everything_stays_gap(tables):
+    # pay register without pay_group/pay_date columns: cannot judge -> gap
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "A", "2026-12-20", "2026-12-20", "BW"]])
+    _csv(tables / "pay_register" / "pay_register.csv", ["employee_number"], [["100"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_paygroup_with_post_hire_dates_stays_gap(tables):
+    # hired before a covered date of THEIR paygroup: they should have been paid
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "A", "2026-11-01", "2026-11-01", "WW"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"], ["100", "WW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == ["900"] and not ps.get("expected_in_a")
+
+
+def test_rehire_uses_last_hire_date(tables):
+    # original hire ancient, rehired after coverage: expected, not a gap
+    _emp_rows(tables, [["e1", "100", "A", "2020-01-01", "", "BW"],
+               ["e9", "900", "A", "2015-03-01", "2026-12-20", "BW"]])
+    _reg_rows(tables, [["100", "BW", "2026-12-15"]])
+    ps = _flip_check(reconcile.build_reconciliation(tables))
+    assert ps["only_in_a_values"] == []
+    assert [e["value"] for e in ps["expected_in_a"]] == ["900"]
+    assert ps["expected_in_a"][0]["hire_date"] == "2026-12-20"
