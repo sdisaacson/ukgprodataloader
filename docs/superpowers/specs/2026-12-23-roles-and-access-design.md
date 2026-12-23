@@ -177,3 +177,17 @@ slug>`. Role `none`: existing 401 JSON.
 - SPA context pattern and Access-section component layout.
 - Whether the 302 in the metrics gate or an in-scope query rewrite is cleaner
   for the marimo notebook (either acceptable; tests decide).
+
+## Operator checklist (per instance — archiving AND datarescue, independently)
+
+1. Set `ADMIN_USER_IDS=<your Clerk user id>` in the Coolify env for the
+   deployment. This is authoritative for its ids: removing an id there
+   revokes that admin on the next deploy.
+2. Add Persistent Storage for `/app/console/roles.json` so roles granted in
+   the Access UI survive redeploys (the file is created and env-seeded on
+   first boot if absent).
+3. Sign in → Settings → Access: search yourself by email to confirm admin,
+   then assign tenant users (role: assign to their tenant).
+4. Spot-check the matrix with two browser profiles: an admin sees
+   Settings/New tenant and every tenant; a tenant user sees only their
+   tenant, gets their own metrics dashboard, and cannot create tenants.
