@@ -125,7 +125,7 @@ function RowCountsCard({ slug, counts, load }) {
 }
 
 const CHECK_LABELS = {
-  pay_statements_vs_employment_details: "Pay Statements ↔ Employment Details",
+  employment_details_vs_pay_statements: "Employment Details ↔ Pay Statements",
   employment_details_vs_pay_register: "Employment Details ↔ Pay Register",
   employment_details_vs_payroll_deductions_history: "Employment Details ↔ Payroll Deductions History",
   employment_details_vs_person_details: "Employment Details ↔ Person Details (employee_id)",
@@ -171,7 +171,7 @@ function exportReconciliationXls(slug, report) {
   // one diagnostic sheet per problematic check: every missing value joined
   // against what the roster/person/pay-register files know about that person
   const SHEET_NAMES = {
-    pay_statements_vs_employment_details: "PayStmt vs Employment",
+    employment_details_vs_pay_statements: "Employment vs PayStmt",
     employment_details_vs_pay_register: "Employment vs PayRegister",
     employment_details_vs_payroll_deductions_history: "Employment vs Deductions",
     employment_details_vs_person_details: "Employment vs Person",
@@ -232,7 +232,7 @@ function exportReconciliationXls(slug, report) {
 // Why each gap direction happens, in UKG payroll terms — shown in the card
 // whenever a check reports values missing on that side.
 const CHECK_ADVICE = {
-  pay_statements_vs_employment_details: {
+  employment_details_vs_pay_statements: {
     a: "These employee numbers were paid in the pay statements but have no Employment Details record. Typical causes: terminated or offboarded employees who still received pay, adjustment or void statements issued under an old employee number, or the employment export covering a different company or date window than the payroll export.",
     b: "These employees are on the Employment Details roster but have no pay statement in the export. Most often this is normal: employees who were simply not paid in the exported date range — inactive, terminated, on unpaid leave, or hired after the period. Investigate only if you expected pay for them in this window.",
   },
@@ -288,7 +288,7 @@ function ReconciliationCard({ slug, report, load }) {
 
   return (
     <>
-      <h2>Data completeness</h2>
+      <h2>Data Reconciliation</h2>
       <div className="card">
         {report ? (
           <>

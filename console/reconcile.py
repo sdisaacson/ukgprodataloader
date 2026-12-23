@@ -33,8 +33,8 @@ PAGE_TABLE = extractfiles.PAGE_TABLE  # company_pay_statements
 # (check id, a-table, a-column, b-table, b-column): every check compares the
 # two unique-value sets in both directions.
 CHECKS = (
-    ("pay_statements_vs_employment_details",
-     PAGE_TABLE, "employeenumber", EMPLOYMENT, "employee_number"),
+    ("employment_details_vs_pay_statements",
+     EMPLOYMENT, "employee_number", PAGE_TABLE, "employeenumber"),
     ("employment_details_vs_pay_register",
      EMPLOYMENT, "employee_number", PAY_REGISTER, "employee_number"),
     ("employment_details_vs_payroll_deductions_history",

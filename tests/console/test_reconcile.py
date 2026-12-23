@@ -60,14 +60,14 @@ def test_clean_export_reconciles_in_both_directions(tables):
     assert report["ok"] is True
     c = _checks(report)
     assert set(c) == {
-        "pay_statements_vs_employment_details",
+        "employment_details_vs_pay_statements",
         "employment_details_vs_pay_register",
         "employment_details_vs_payroll_deductions_history",
         "employment_details_vs_person_details",
         "employment_details_vs_job_history_details",
         "employment_details_vs_compensation_details",
     }
-    ps = c["pay_statements_vs_employment_details"]
+    ps = c["employment_details_vs_pay_statements"]
     assert (ps["a_count"], ps["b_count"], ps["matched"]) == (2, 2, 2)
     assert ps["only_in_a"] == 0 and ps["only_in_b"] == 0
     assert ps["ok"] is True and ps["missing"] == []
@@ -83,11 +83,11 @@ def test_mismatch_reported_both_directions_with_samples(tables):
     _csv(tables / "employee_employment_details" / "employee_employment_details.csv",
          ["employee_id", "employee_number"], [["e1", "100"], ["e3", "555"]])
     ps = _checks(reconcile.build_reconciliation(tables))[
-        "pay_statements_vs_employment_details"]
-    # statements {100,101,999} vs roster {100,555}
+        "employment_details_vs_pay_statements"]
+    # statements {100,101,999} vs roster {100,555}: roster-only -> a, statements-only -> b
     assert ps["matched"] == 1
-    assert ps["only_in_a"] == 2 and ps["only_in_a_values"] == ["101", "999"]
-    assert ps["only_in_b"] == 1 and ps["only_in_b_values"] == ["555"]
+    assert ps["only_in_a"] == 1 and ps["only_in_a_values"] == ["555"]
+    assert ps["only_in_b"] == 2 and ps["only_in_b_values"] == ["101", "999"]
     assert ps["ok"] is False
 
 
@@ -95,9 +95,9 @@ def test_all_missing_values_are_listed_not_capped(tables):
     _jsonl(tables / "company_pay_statements" / "cps.p2.jsonl",
            ["901", "902", "903", "904", "905", "906", "999"])
     ps = _checks(reconcile.build_reconciliation(tables))[
-        "pay_statements_vs_employment_details"]
-    assert ps["only_in_a"] == 7  # the roster already covers 100 and 101
-    assert ps["only_in_a_values"] == [
+        "employment_details_vs_pay_statements"]
+    assert ps["only_in_b"] == 7  # the roster already covers 100 and 101
+    assert ps["only_in_b_values"] == [
         "901", "902", "903", "904", "905", "906", "999"]
 
 
@@ -180,7 +180,7 @@ def test_missing_table_file_fails_its_check(tables):
 def test_blank_and_none_number_values_are_skipped(tables):
     _jsonl(tables / "company_pay_statements" / "cps.p3.jsonl", ["", None])
     ps = _checks(reconcile.build_reconciliation(tables))[
-        "pay_statements_vs_employment_details"]
+        "employment_details_vs_pay_statements"]
     assert ps["a_count"] == 2
 
 
@@ -236,3 +236,22 @@ def test_watch_writes_reconciliation_after_successful_run(tmp_path):
 def test_watch_failed_run_does_not_write_reconciliation(tmp_path):
     tables = _watch_run(tmp_path, _FailPopen)
     assert reconcile.read_reconciliation(tables) is None
+
+
+def test_employment_side_is_consistently_first(tables):
+    """Every check reads Employment Details first: the id, the a/b labels and
+    the left/right gap columns must all agree after the Task 1 flip."""
+    report = reconcile.build_reconciliation(tables)
+    ps = _checks(report)["employment_details_vs_pay_statements"]
+    assert "employee_employment_details" in ps["a_label"]
+    assert "company_pay_statements" in ps["b_label"]
+
+    _jsonl(tables / "company_pay_statements" / "cps.p2.jsonl", ["999"])
+    _csv(tables / "employee_employment_details" / "employee_employment_details.csv",
+         ["employee_id", "employee_number"], [["e1", "100"], ["e3", "555"]])
+    ps = _checks(reconcile.build_reconciliation(tables))[
+        "employment_details_vs_pay_statements"]
+    # statements {100,101,999} vs roster {100,555}: roster-only 555 -> a;
+    # statements-only 101,999 -> b.
+    assert ps["only_in_a_values"] == ["555"]
+    assert ps["only_in_b_values"] == ["101", "999"]
