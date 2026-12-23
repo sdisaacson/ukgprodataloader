@@ -351,7 +351,7 @@ class TenantSettingsRequest(BaseModel):
 
 @api_router.post("/tenants/{slug}/settings")
 def tenant_settings_update(request: Request, slug: str, body: TenantSettingsRequest = TenantSettingsRequest()):
-    tenant = _tenant_or_404(request, slug)
+    _tenant_or_404(request, slug)  # 404 when the tenant does not exist
     tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
     contact_email = body.contact_email.strip()
     if contact_email and "@" not in contact_email:
@@ -552,7 +552,7 @@ class CompressRequest(BaseModel):
 
 @api_router.post("/tenants/{slug}/compress", status_code=202)
 def tenant_compress_api(request: Request, slug: str, body: CompressRequest = CompressRequest()):
-    tenant = _tenant_or_404(request, slug)
+    _tenant_or_404(request, slug)  # 404 when the tenant does not exist
     settings = appsettings.load_settings(_settings_file(request))
     try:
         started = compress.start_compress(
