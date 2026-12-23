@@ -140,8 +140,9 @@ class _StubClerk:
         known = self._users
 
         class _Users:
-            def list(self, query=None, limit=20):
-                return [u for u in known if not query or query in u.email_addresses]
+            def list(self, *, request):  # mirrors clerk_backend_api keyword-only signature
+                q = request.query
+                return [u for u in known if not q or q in u.email_addresses]
 
         self.users = _Users()
 
@@ -227,3 +228,24 @@ def test_access_write_does_not_validate_against_clerk(seeded, client, monkeypatc
     assert r.status_code == 200
     r = client.post("/api/access/assignments", json={"user_id": "user_typo", "tenant_slug": None})
     assert r.status_code == 200
+
+
+def test_clerk_users_uses_request_object(monkeypatch):
+    # The installed clerk_backend_api only accepts users.list(request=...):
+    # this stub mirrors that keyword-only signature so a wrong call shape
+    # fails here instead of degrading the picker in production.
+    captured = {}
+
+    class _Users:
+        def list(self, *, request):
+            captured["request"] = request
+            return [_StubUser("u_ada", "ada@x.test")]
+
+    class _Clerk:
+        users = _Users()
+
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _Clerk())
+    from console import api
+    users, err = api._clerk_users("ada")
+    assert err is None and users[0]["id"] == "u_ada"
+    assert captured["request"].query == "ada"

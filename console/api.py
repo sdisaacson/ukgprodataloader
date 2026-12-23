@@ -96,7 +96,13 @@ def _clerk_users(q: str) -> tuple[list[dict], str | None]:
     an outage returns an empty list plus the error — revocation of existing
     admins/assignments must never depend on Clerk being reachable."""
     try:
-        found = auth.clerk_sdk().users.list(query=q or None, limit=20) or []
+        # The SDK accepts ONLY users.list(request=GetUserListRequest(...));
+        # the return is a plain list or a cursor page depending on pagination.
+        from clerk_backend_api.models import GetUserListRequest
+
+        page = auth.clerk_sdk().users.list(
+            request=GetUserListRequest(query=q or None, limit=20))
+        found = page if isinstance(page, list) else getattr(page, "data", [])
     except Exception as exc:  # noqa: BLE001 — any SDK failure degrades the picker
         return [], f"{type(exc).__name__}: {exc}"
     out = []
