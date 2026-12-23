@@ -79,6 +79,95 @@ def me(request: Request):
     return {"role": "none"}
 
 
+# --- Access management (admins only) ---------------------------------------
+
+class AccessAdminRequest(BaseModel):
+    user_id: str
+    add: bool
+
+
+class AccessAssignmentRequest(BaseModel):
+    user_id: str
+    tenant_slug: str | None = None
+
+
+def _clerk_users(q: str) -> tuple[list[dict], str | None]:
+    """Clerk directory lookup for the assignment picker. Degrades gracefully:
+    an outage returns an empty list plus the error — revocation of existing
+    admins/assignments must never depend on Clerk being reachable."""
+    try:
+        found = auth.clerk_sdk().users.list(query=q or None, limit=20) or []
+    except Exception as exc:  # noqa: BLE001 — any SDK failure degrades the picker
+        return [], f"{type(exc).__name__}: {exc}"
+    out = []
+    for u in found:
+        addrs = getattr(u, "email_addresses", None) or []
+        primary = getattr(u, "primary_email_address_id", None)
+        email = next((getattr(a, "email_address", "") for a in addrs
+                      if getattr(a, "id", None) == primary), "")
+        if not email and addrs:
+            email = getattr(addrs[0], "email_address", "") or ""
+        name = " ".join(x for x in (getattr(u, "first_name", None),
+                                    getattr(u, "last_name", None)) if x)
+        out.append({"id": str(getattr(u, "id", "")), "email": email, "name": name})
+    return out, None
+
+
+@api_router.get("/access", dependencies=[Depends(roles.require_admin)])
+def access_overview(request: Request, q: str = ""):
+    doc = roles.load(Path(request.app.state.roles_file))
+    env = set(roles.env_admins())
+    admins = [{"user_id": a, "source": "env"} for a in sorted(env)]
+    admins += [{"user_id": a, "source": "file"} for a in sorted(doc["admins"])
+               if a not in env]
+    assignments = [{"user_id": k, "tenant_slug": v}
+                   for k, v in sorted(doc["assignments"].items())]
+    users, clerk_error = _clerk_users(q)
+    return {"admins": admins, "assignments": assignments,
+            "users": users, "clerk_error": clerk_error}
+
+
+@api_router.post("/access/admins", dependencies=[Depends(roles.require_admin)])
+def access_admins_update(request: Request, body: AccessAdminRequest):
+    doc = roles.load(Path(request.app.state.roles_file))
+    user_id = body.user_id.strip()
+    if not user_id:
+        raise HTTPException(status_code=422, detail={"error": "user_id must be non-empty"})
+    admins = list(doc["admins"])
+    if body.add:
+        if user_id not in admins:
+            admins.append(user_id)
+    else:
+        remaining = {a for a in admins if a != user_id}
+        if not remaining | set(roles.env_admins()):
+            raise HTTPException(status_code=409,
+                                detail={"error": "cannot remove the last admin"})
+        admins = sorted(remaining)
+    roles.save(Path(request.app.state.roles_file), {**doc, "admins": admins})
+    return {"ok": True}
+
+
+@api_router.post("/access/assignments", dependencies=[Depends(roles.require_admin)])
+def access_assignments_update(request: Request, body: AccessAssignmentRequest):
+    doc = roles.load(Path(request.app.state.roles_file))
+    user_id = body.user_id.strip()
+    if not user_id:
+        raise HTTPException(status_code=422, detail={"error": "user_id must be non-empty"})
+    assignments = dict(doc["assignments"])
+    if body.tenant_slug is None:
+        assignments.pop(user_id, None)
+    else:
+        try:
+            registry.get_tenant(_tenants_root(request), body.tenant_slug)
+        except KeyError:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": f"unknown tenant {body.tenant_slug}"})
+        assignments[user_id] = body.tenant_slug
+    roles.save(Path(request.app.state.roles_file), {**doc, "assignments": assignments})
+    return {"ok": True}
+
+
 class NewTenantRequest(BaseModel):
     display_name: str = ""
     base_url: str = ""

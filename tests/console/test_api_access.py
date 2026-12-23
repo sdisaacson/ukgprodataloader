@@ -122,3 +122,108 @@ def test_admin_supersedes_assignment(seeded, app, client, monkeypatch):
     assert client.get("/api/me").json() == {"role": "admin"}
     slugs = sorted(t["slug"] for t in client.get("/api/tenants").json())
     assert slugs == ["acme", "retail-department"]
+
+
+# --- /api/access (Task 3) ---
+
+class _StubUser:
+    def __init__(self, uid, email):
+        self.id = uid
+        self.first_name, self.last_name = "Ada", "Lovelace"
+        self.primary_email_address_id = f"email_{uid}"
+        self.email_addresses = [type("A", (), {"id": f"email_{uid}", "email_address": email})()]
+
+
+class _StubClerk:
+    def __init__(self, *users):
+        self._users = list(users)
+        known = self._users
+
+        class _Users:
+            def list(self, query=None, limit=20):
+                return [u for u in known if not query or query in u.email_addresses]
+
+        self.users = _Users()
+
+
+def test_access_admin_only(seeded, client, monkeypatch):
+    sign_in(monkeypatch, USER)
+    assert client.get("/api/access").status_code == 403
+    assert client.post("/api/access/admins", json={"user_id": "x", "add": True}).status_code == 403
+    assert client.post("/api/access/assignments",
+                       json={"user_id": "x", "tenant_slug": None}).status_code == 403
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _StubClerk())
+    assert client.get("/api/access").status_code == 200
+
+
+def test_access_shape_and_clerk_degradation(seeded, app, client, monkeypatch):
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setenv("ADMIN_USER_IDS", ADMIN)  # seeded left it unset after fixture? no — ensure present
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _StubClerk(_StubUser("u_ada", "ada@x.test")))
+    body = client.get("/api/access").json()
+    assert body["users"] == [{"id": "u_ada", "email": "ada@x.test", "name": "Ada Lovelace"}]
+    assert body["clerk_error"] is None
+    assert {"user_id": ADMIN, "source": "env"} in body["admins"]
+    assert {"user_id": USER, "tenant_slug": "retail-department"} in body["assignments"]
+
+    def _boom():
+        raise RuntimeError("clerk down")
+
+    monkeypatch.setattr(auth, "clerk_sdk", _boom)
+    body = client.get("/api/access").json()
+    assert body["users"] == [] and "clerk down" in body["clerk_error"]
+    assert {"user_id": USER, "tenant_slug": "retail-department"} in body["assignments"]
+
+
+def test_add_remove_admin_roundtrip(seeded, client, monkeypatch):
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _StubClerk())
+    r = client.post("/api/access/admins", json={"user_id": OUTSIDER, "add": True})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    sign_in(monkeypatch, OUTSIDER)
+    assert client.get("/api/me").json() == {"role": "admin"}
+    sign_in(monkeypatch, ADMIN)
+    r = client.post("/api/access/admins", json={"user_id": OUTSIDER, "add": False})
+    assert r.status_code == 200
+    sign_in(monkeypatch, OUTSIDER)
+    assert client.get("/api/me").json() == {"role": "none"}
+
+
+def test_last_admin_guard_counts_union(seeded, app, client, monkeypatch):
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _StubClerk())
+    roles.save(app.state.roles_file, {"admins": ["file-admin"], "assignments": {USER: "retail-department"}})
+    # An env admin (ADMIN) still exists: removing the file admin is fine.
+    assert client.post("/api/access/admins", json={"user_id": "file-admin", "add": False}).status_code == 200
+    monkeypatch.delenv("ADMIN_USER_IDS")
+    roles.save(app.state.roles_file, {"admins": ["file-admin"], "assignments": {}})
+    # The last admin tries to remove themselves: refused, not locked out.
+    sign_in(monkeypatch, "file-admin")
+    r = client.post("/api/access/admins", json={"user_id": "file-admin", "add": False})
+    assert r.status_code == 409 and r.json() == {"error": "cannot remove the last admin"}
+
+
+def test_assignment_set_unset_and_unknown_slug(seeded, client, monkeypatch):
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: _StubClerk())
+    r = client.post("/api/access/assignments", json={"user_id": OUTSIDER, "tenant_slug": "acme"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    sign_in(monkeypatch, OUTSIDER)
+    assert client.get("/api/me").json() == {"role": "user", "tenant": "acme"}
+    sign_in(monkeypatch, ADMIN)
+    r = client.post("/api/access/assignments", json={"user_id": OUTSIDER, "tenant_slug": "nope"})
+    assert r.status_code == 404 and r.json() == {"error": "unknown tenant nope"}
+    r = client.post("/api/access/assignments", json={"user_id": OUTSIDER, "tenant_slug": None})
+    assert r.status_code == 200
+    sign_in(monkeypatch, OUTSIDER)
+    assert client.get("/api/me").json() == {"role": "none"}
+
+
+def test_access_write_does_not_validate_against_clerk(seeded, client, monkeypatch):
+    sign_in(monkeypatch, ADMIN)
+    monkeypatch.setattr(auth, "clerk_sdk", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    r = client.post("/api/access/admins", json={"user_id": "user_typo", "add": True})
+    assert r.status_code == 200
+    r = client.post("/api/access/assignments", json={"user_id": "user_typo", "tenant_slug": None})
+    assert r.status_code == 200
