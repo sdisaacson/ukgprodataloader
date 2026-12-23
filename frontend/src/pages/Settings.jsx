@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
 
 export default function Settings() {
@@ -95,6 +95,132 @@ export default function Settings() {
           {saved && <span className="saved">Settings saved.</span>}
         </div>
       </form>
+      <AccessSection />
     </>
+  );
+}
+
+// Role assignment (admins only reach this page; the backend enforces that).
+// The Clerk picker degrades: when the directory is unreachable, existing
+// admins/assignments stay manageable and a notice explains the empty list.
+function AccessSection() {
+  const [access, setAccess] = useState(null);
+  const [tenants, setTenants] = useState([]);
+  const [query, setQuery] = useState("");
+  const [assignTenant, setAssignTenant] = useState("");
+  const [error, setError] = useState("");
+  const firstSearch = useRef(true);
+
+  function load() {
+    apiFetch("/api/access").then(setAccess).catch((e) => setError(e.message));
+  }
+
+  useEffect(() => {
+    load();
+    apiFetch("/api/tenants").then(setTenants).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (firstSearch.current) {
+      firstSearch.current = false;
+      return;
+    }
+    const id = setTimeout(() => {
+      apiFetch(`/api/access?q=${encodeURIComponent(query)}`)
+        .then(setAccess)
+        .catch(() => {});
+    }, 300);
+    return () => clearTimeout(id);
+  }, [query]);
+
+  async function act(promise) {
+    setError("");
+    try {
+      await promise;
+      load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  return (
+    <fieldset>
+      <legend>Access</legend>
+      {error && <p className="error">{error}</p>}
+      {access?.clerk_error && (
+        <p className="error">
+          Clerk directory unavailable ({access.clerk_error}) — existing roles stay
+          manageable; the user search below is empty.
+        </p>
+      )}
+
+      <h2>Admins</h2>
+      <table>
+        <tbody>
+          {(access?.admins ?? []).map((a) => (
+            <tr key={a.user_id}>
+              <td><code>{a.user_id}</code></td>
+              <td>{a.source === "env" ? "via ADMIN_USER_IDS" : "granted here"}</td>
+              <td>
+                <button
+                  disabled={a.source === "env"}
+                  title={a.source === "env" ? "Remove this id from ADMIN_USER_IDS in the deployment settings" : ""}
+                  onClick={() => act(apiFetch("/api/access/admins", {
+                    method: "POST", body: { user_id: a.user_id, add: false },
+                  }))}
+                >Remove</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>Tenant access</h2>
+      <table>
+        <tbody>
+          {(access?.assignments ?? []).map((a) => (
+            <tr key={a.user_id}>
+              <td><code>{a.user_id}</code></td>
+              <td>→ {a.tenant_slug}</td>
+              <td>
+                <button onClick={() => act(apiFetch("/api/access/assignments", {
+                  method: "POST", body: { user_id: a.user_id, tenant_slug: null },
+                }))}>Unassign</button>
+              </td>
+            </tr>
+          ))}
+          {!access?.assignments?.length && <tr><td>no tenant users yet</td></tr>}
+        </tbody>
+      </table>
+
+      <h2>Grant access</h2>
+      <p>
+        <input
+          placeholder="Search Clerk users by email…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />{" "}
+        <select value={assignTenant} onChange={(e) => setAssignTenant(e.target.value)}>
+          <option value="">tenant for assignment…</option>
+          {tenants.map((t) => (
+            <option key={t.slug} value={t.slug}>{t.display_name || t.slug}</option>
+          ))}
+        </select>
+      </p>
+      {(access?.users ?? []).map((u) => (
+        <p key={u.id}>
+          {u.email || u.id}{u.name ? ` — ${u.name}` : ""}{" "}
+          <button onClick={() => act(apiFetch("/api/access/admins", {
+            method: "POST", body: { user_id: u.id, add: true },
+          }))}>Make admin</button>{" "}
+          <button
+            disabled={!assignTenant}
+            onClick={() => act(apiFetch("/api/access/assignments", {
+              method: "POST", body: { user_id: u.id, tenant_slug: assignTenant },
+            }))}
+          >Assign to {assignTenant || "…"}</button>
+        </p>
+      ))}
+    </fieldset>
   );
 }

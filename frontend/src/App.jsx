@@ -7,8 +7,40 @@ import Files from "./pages/Files";
 import Viewer from "./pages/Viewer";
 import Metrics from "./pages/Metrics";
 import Settings from "./pages/Settings";
+import { RoleProvider, useRole } from "./roles";
 
-export default function App() {
+function RequiresAdmin({ children }) {
+  const { role } = useRole();
+  if (role === "loading") return null;
+  if (role !== "admin") {
+    return (
+      <>
+        <h1>Admins only</h1>
+        <p>
+          <Link to="/">Back to tenants</Link>
+        </p>
+      </>
+    );
+  }
+  return children;
+}
+
+function NoAccess() {
+  return (
+    <>
+      <h1>No access assigned</h1>
+      <p>
+        Your account has not been granted a role on this console. Ask an
+        administrator to assign you under Settings &rarr; Access.
+      </p>
+    </>
+  );
+}
+
+function Shell() {
+  const { role } = useRole();
+  if (role === "loading") return null;
+  if (role === "none") return <NoAccess />;
   return (
     <>
       <nav>
@@ -16,15 +48,29 @@ export default function App() {
           <span className="product">UKG Extracts Console</span>
         </span>
         <Link to="/">Tenants</Link>
-        <Link to="/settings">Settings</Link>
+        {role === "admin" && <Link to="/settings">Settings</Link>}
         <UserButton afterSignOutUrl="/" />
       </nav>
       <main>
         <Routes>
           <Route path="/" element={<Tenants />} />
-          <Route path="/tenants/new" element={<NewTenant />} />
+          <Route
+            path="/tenants/new"
+            element={
+              <RequiresAdmin>
+                <NewTenant />
+              </RequiresAdmin>
+            }
+          />
           <Route path="/metrics" element={<Metrics />} />
-          <Route path="/settings" element={<Settings />} />
+          <Route
+            path="/settings"
+            element={
+              <RequiresAdmin>
+                <Settings />
+              </RequiresAdmin>
+            }
+          />
           <Route path="/tenants/:slug" element={<Tenant />} />
           <Route path="/tenants/:slug/files" element={<Files />} />
           <Route path="/tenants/:slug/files/view" element={<Viewer />} />
@@ -42,5 +88,13 @@ export default function App() {
         </Routes>
       </main>
     </>
+  );
+}
+
+export default function App() {
+  return (
+    <RoleProvider>
+      <Shell />
+    </RoleProvider>
   );
 }
