@@ -21,6 +21,34 @@ function loadSaved(slug) {
 // Only workspaces whose every panel carries a real table descriptor come
 // back: wrong-shaped entries ({"x":null}, panels: "bad", table: null) are
 // dropped, not rendered and never crash the page.
+function validDescriptor(t) {
+  if (!t || typeof t !== "object") return false;
+  if (t.kind === "clientjoin") {
+    // a hostile hand must never reach worker.join: key a string, type from
+    // the verified enum, both sides valid, renames string→string if present
+    if (typeof t.key !== "string" || !["inner", "left", "outer"].includes(t.join_type)) {
+      return false;
+    }
+    if (t.keyRight !== undefined && typeof t.keyRight !== "string") return false;
+    if (!validDescriptor(t.left) || !validDescriptor(t.right)) return false;
+    if (t.renames !== undefined) {
+      if (!t.renames || typeof t.renames !== "object") return false;
+      for (const side of [t.renames.left, t.renames.right]) {
+        if (side === undefined || side === null) continue;
+        if (typeof side !== "object") return false;
+        if (Object.entries(side).some(([k, v]) => typeof k !== "string" || typeof v !== "string")) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  if (typeof t.name !== "string") return false;
+  if (t.kind === "joined") return true;
+  if (t.kind === "raw") return typeof t.rel === "string";
+  return false;
+}
+
 function sanitizeSaved(parsed) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const clean = {};
@@ -28,10 +56,7 @@ function sanitizeSaved(parsed) {
     if (!ws || typeof ws !== "object" || Array.isArray(ws)) continue;
     const panels = Array.isArray(ws.panels)
       ? ws.panels.filter((p) => p && typeof p === "object"
-        && p.table && typeof p.table === "object"
-        && typeof p.table.name === "string"
-        && (p.table.kind === "joined"
-          || (p.table.kind === "raw" && typeof p.table.rel === "string")))
+        && validDescriptor(p.table))
       : [];
     clean[name] = {
       panels: panels.map((p) => ({
@@ -57,14 +82,51 @@ function persistSaved(slug, next) {
 }
 
 function tableKey(table) {
-  return table.kind === "joined" ? table.name : `raw:${table.rel}`;
+  if (table.kind === "joined") return table.name;
+  if (table.kind === "raw") return `raw:${table.rel}`;
+  const key = table.keyRight && table.keyRight !== table.key
+    ? `${table.key}>${table.keyRight}` : table.key;
+  return `join:${table.join_type}:${tableKey(table.left)}:${tableKey(table.right)}:${key}`;
 }
+
+function panelLabel(table) {
+  if (table.kind === "clientjoin") {
+    return `${table.left.name} ⟕ ${table.right.name} · ${table.join_type}`;
+  }
+  return table.kind === "joined" ? table.name : table.rel;
+}
+
+// The verified client join aborts on any same-named non-key column and on
+// keys spelled differently — the builder computes server-side renames once,
+// saves them in the descriptor, and every reload reuses them.
+function joinRenames(leftCols, rightCols, leftLabel, rightLabel, key, keyRight) {
+  const rSet = new Set(rightCols);
+  const lSet = new Set(leftCols);
+  const same = leftLabel === rightLabel;
+  const pl = same ? "l" : leftLabel;
+  const pr = same ? "r" : rightLabel;
+  const rl = {};
+  const rr = {};
+  for (const c of leftCols) {
+    if (c !== key && rSet.has(c)) rl[c] = `${pl}__${c}`;
+  }
+  for (const c of rightCols) {
+    if (c !== keyRight && c !== key && lSet.has(c)) rr[c] = `${pr}__${c}`;
+  }
+  if (keyRight && keyRight !== key) rr[keyRight] = key;
+  return [rl, rr];
+}
+
+const renamePairs = (renames) => Object.entries(renames)
+  .map(([old, new_]) => `${old}:${new_}`).join(",");
+const renameKey = (renames) => Object.entries(renames)
+  .map(([old, new_]) => `${old}>${new_}`).join(",");
 
 function Panel({ panel, maximized, anyMax, ensureTable, registerViewer, onRemove, onMax }) {
   const ref = useRef(null);
   const [error, setError] = useState("");
   const key = tableKey(panel.table);
-  const label = panel.table.kind === "joined" ? panel.table.name : panel.table.rel;
+  const label = panelLabel(panel.table);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,13 +188,27 @@ function Panel({ panel, maximized, anyMax, ensureTable, registerViewer, onRemove
   );
 }
 
-function Drawer({ open, onClose, joined, raw, onPick, onNewJoin }) {
+function Drawer({ open, onClose, joined, raw, onPick, onNewJoin, join, onJoinField, onJoinApply, onJoinClose }) {
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  const options = [
+    ...joined.map((t) => [t.name, t.name]),
+    ...raw.map((t) => [`raw:${t.rel}`, t.rel]),
+  ];
+  const byKey = {};
+  for (const t of joined) byKey[t.name] = t;
+  for (const t of raw) byKey[`raw:${t.rel}`] = t;
+  const leftEntry = join?.left ? byKey[join.left] : null;
+  const rightEntry = join?.right ? byKey[join.right] : null;
+  const common = leftEntry && rightEntry
+    ? (leftEntry.columns ?? []).filter((c) => (rightEntry.columns ?? []).includes(c))
+    : [];
+  const cross = leftEntry && rightEntry && common.length === 0;
 
   return (
     <aside data-drawer={open ? "open" : "closed"} style={{
@@ -152,6 +228,71 @@ function Drawer({ open, onClose, joined, raw, onPick, onNewJoin }) {
         style={{ width: "100%", marginBottom: "0.75rem" }}>
         ＋ new join…
       </button>
+      {join && (
+        <div data-join-form style={{ border: "1px solid rgba(0,0,0,0.15)",
+          borderRadius: 6, padding: "0.75rem", marginBottom: "0.75rem",
+          display: "grid", gap: "0.5rem" }}>
+          <strong>Join two tables</strong>
+          <label style={{ display: "grid", gap: "0.15rem" }}>
+            <small>left table</small>
+            <select data-join-left value={join.left ?? ""} onChange={onJoinField("left")}>
+              <option value="">— pick —</option>
+              {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "grid", gap: "0.15rem" }}>
+            <small>right table</small>
+            <select data-join-right value={join.right ?? ""} onChange={onJoinField("right")}>
+              <option value="">— pick —</option>
+              {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+          </label>
+          {leftEntry && rightEntry && !cross && (
+            <label style={{ display: "grid", gap: "0.15rem" }}>
+              <small>join key (in both tables)</small>
+              <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
+                <option value="">— pick —</option>
+                {common.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+          )}
+          {cross && (
+            <>
+              <label style={{ display: "grid", gap: "0.15rem" }}>
+                <small>left key</small>
+                <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
+                  <option value="">— pick —</option>
+                  {(leftEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label style={{ display: "grid", gap: "0.15rem" }}>
+                <small>right key (renamed to match)</small>
+                <select data-join-key-right value={join.keyRight ?? ""} onChange={onJoinField("keyRight")}>
+                  <option value="">— pick —</option>
+                  {(rightEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+            </>
+          )}
+          <label style={{ display: "grid", gap: "0.15rem" }}>
+            <small>join type</small>
+            <select data-join-type value={join.type} onChange={onJoinField("type")}>
+              <option value="inner">inner — rows matching on both sides</option>
+              <option value="left">left — keep every left row</option>
+              <option value="outer">outer — keep every row from both</option>
+            </select>
+          </label>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button type="button" data-join-apply onClick={onJoinApply}
+              disabled={!(join.left && join.right && join.key && (!cross || join.keyRight))}>
+              join
+            </button>
+            <button type="button" onClick={onJoinClose}>cancel</button>
+          </div>
+          <small>Colliding columns are auto-prefixed with their table name.
+          For a right join, swap the two sides.</small>
+        </div>
+      )}
       {joined.length > 0 && (
         <>
           <h3 style={{ margin: "0.25rem 0" }}>Joined tables</h3>
@@ -194,6 +335,7 @@ export default function Workspaces() {
   const [active, setActive] = useState("");
   const [error, setError] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [join, setJoin] = useState(null); // null | {left, right, type, key, keyRight}
   const workerRef = useRef(null);
   const dataRef = useRef(new Map()); // table key → worker table
   const viewerRefs = useRef(new Map()); // panel id → viewer element
@@ -216,16 +358,28 @@ export default function Workspaces() {
     return () => { cancelled = true; };
   }, [slug]);
 
-  const ensureTable = useCallback(async (table) => {
-    const key = tableKey(table);
+  const ensureTableRef = useRef(null);
+  const ensureTable = useCallback(async (table, renames) => {
+    const base = tableKey(table);
+    const key = renames && Object.keys(renames).length
+      ? `${base}#r=${renameKey(renames)}` : base;
     const existing = dataRef.current.get(key);
     if (existing) return existing; // resolved table or in-flight promise —
     // two panels on one table (a loaded workspace mounts both at once) must
     // share one worker.table() call, or Perspective rejects the duplicate
     const promise = (async () => {
-      const url = table.kind === "joined"
+      if (table.kind === "clientjoin") {
+        const left = await ensureTableRef.current(table.left, table.renames?.left);
+        const right = await ensureTableRef.current(table.right, table.renames?.right);
+        return await workerRef.current.join(left, right, table.key,
+          { join_type: table.join_type });
+      }
+      let url = table.kind === "joined"
         ? `/api/tenants/${slug}/workspaces/data?table=${encodeURIComponent(table.name)}`
         : `/api/tenants/${slug}/files/data?file=${encodeURIComponent(table.rel)}`;
+      if (renames && Object.keys(renames).length) {
+        url += `&rename=${encodeURIComponent(renamePairs(renames))}`;
+      }
       const response = await apiFetchRaw(url);
       if (!response.ok) throw new Error(`failed to load ${table.name} (${response.status})`);
       const buffer = await response.arrayBuffer();
@@ -241,10 +395,62 @@ export default function Workspaces() {
       throw e;
     }
   }, [slug]);
+  ensureTableRef.current = ensureTable;
 
   const addPanel = (table) => {
     setPanels((current) => [...current, { id: nextId.current++, table, wide: false, max: false }]);
   };
+
+  const joined = (tables ?? []).filter((t) => t.kind === "joined");
+  const raw = (tables ?? []).filter((t) => t.kind === "raw");
+  const anyMax = panels.some((p) => p.max);
+
+  const onJoinField = (field) => (event) => {
+    const value = event.target.value || undefined;
+    setJoin((j) => {
+      const next = { ...j, [field]: value };
+      // a key chosen before a table changed may not exist in the new pair
+      if (field !== "key") next.key = undefined;
+      if (field !== "keyRight") next.keyRight = undefined;
+      return next;
+    });
+  };
+
+  const onJoinApply = () => {
+    if (!join?.left || !join?.right || !join?.key) return;
+    const byKey = {};
+    for (const t of joined) byKey[t.name] = t;
+    for (const t of raw) byKey[`raw:${t.rel}`] = t;
+    const leftEntry = byKey[join.left];
+    const rightEntry = byKey[join.right];
+    if (!leftEntry || !rightEntry) return;
+    const keyRight = join.keyRight && join.keyRight !== join.key ? join.keyRight : undefined;
+    const descriptor = {
+      kind: "clientjoin",
+      left: leftEntry.kind === "joined"
+        ? { name: leftEntry.name, kind: "joined" }
+        : { name: leftEntry.name, kind: "raw", rel: leftEntry.rel },
+      right: rightEntry.kind === "joined"
+        ? { name: rightEntry.name, kind: "joined" }
+        : { name: rightEntry.name, kind: "raw", rel: rightEntry.rel },
+      key: join.key,
+      join_type: join.type,
+    };
+    if (keyRight) descriptor.keyRight = keyRight;
+    const [rl, rr] = joinRenames(
+      leftEntry.columns ?? [], rightEntry.columns ?? [],
+      leftEntry.name, rightEntry.name, join.key, keyRight);
+    if (Object.keys(rl).length || Object.keys(rr).length) {
+      descriptor.renames = { left: rl, right: rr };
+    }
+    addPanel(descriptor);
+    setJoin(null);
+  };
+
+  if (import.meta.env.DEV) {
+    // harness seam: the join assertions read result tables through dataRef
+    window.__workspaces = { dataRef, sanitizeSaved, tableKey };
+  }
 
   const saveWorkspace = async () => {
     // always prompt, prefilled with the active name: saving under a new name
@@ -293,10 +499,6 @@ export default function Workspaces() {
     persistSaved(slug, next);
     if (active === name) setActive("");
   };
-
-  const joined = (tables ?? []).filter((t) => t.kind === "joined");
-  const raw = (tables ?? []).filter((t) => t.kind === "raw");
-  const anyMax = panels.some((p) => p.max);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
@@ -363,7 +565,9 @@ export default function Workspaces() {
       </div>
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}
         joined={joined} raw={raw} onPick={addPanel}
-        onNewJoin={() => { /* join builder lands with Task 3 */ }} />
+        onNewJoin={() => setJoin({ type: "inner" })}
+        join={join} onJoinField={onJoinField} onJoinApply={onJoinApply}
+        onJoinClose={() => setJoin(null)} />
     </div>
   );
 }
