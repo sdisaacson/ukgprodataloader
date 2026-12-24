@@ -2,6 +2,8 @@
 """API-level extract-files endpoints: listing shape, compress flow, delete,
 downloads, viewer meta/data, and passphrase isolation."""
 
+import json
+import os
 import time
 
 import pytest
@@ -85,6 +87,57 @@ def test_files_get_shape(client, tmp_path):
     assert data["passphrase"] is None
     assert data["smtp_ready"] is False
     assert data["contact_email"] == ""
+
+
+def _seed_sftp_done(tmp_path) -> None:
+    """A delivered-state marker, in the shape a stale tenant dir can carry."""
+    (_tenant_dir(tmp_path) / "sftp_upload.json").write_text(
+        json.dumps({"state": "done", "started": "2026-12-21T03:42:52", "ended": None}),
+        encoding="utf-8",
+    )
+
+
+def _seed_delivered_batch(tmp_path, mtime: int):
+    batch = tmp_path / "extracts" / "retail-department" / "encrypted" / "20261221-0342"
+    batch.mkdir(parents=True, exist_ok=True)
+    (batch / "pay_register.zip").write_bytes(b"PK\x03\x04")
+    os.utime(batch, (mtime, mtime))
+    return batch
+
+
+def test_delivered_state_without_batches_shows_raw_files(client, tmp_path):
+    """A bare sftp 'done' (stale schema, no batch) must not hide raw extracts:
+    there are no archives to show in their place, so the files look missing."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path)
+    _seed_sftp_done(tmp_path)
+    data = client.get("/api/tenants/retail-department/files").json()
+    assert [f["name"] for f in data["files"]] == ["pay_register.csv", "person_details.csv"]
+
+
+def test_delivered_batch_newer_than_raw_hides_raw_files(client, tmp_path):
+    """The original intent stands: once a newer archive batch is delivered,
+    the encrypted archives replace the raw listing."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path)
+    _seed_sftp_done(tmp_path)
+    _seed_delivered_batch(tmp_path, mtime=2_000_000_000)  # newer than any raw file
+    data = client.get("/api/tenants/retail-department/files").json()
+    assert data["files"] == []
+
+
+def test_new_run_after_delivery_shows_raw_files(client, tmp_path):
+    """A run that finished after the last delivery is undelivered data —
+    hiding it made a fresh extract look missing."""
+    create_retail(client)
+    _use_extracts_root(client, tmp_path)
+    _seed_extract(tmp_path)
+    _seed_sftp_done(tmp_path)
+    _seed_delivered_batch(tmp_path, mtime=1_000_000_000)  # older than the raw csv
+    data = client.get("/api/tenants/retail-department/files").json()
+    assert [f["name"] for f in data["files"]] == ["pay_register.csv", "person_details.csv"]
 
 
 def test_compress_start_and_double_post(client, tmp_path, monkeypatch):

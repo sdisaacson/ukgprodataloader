@@ -684,8 +684,21 @@ def tenant_files_api(request: Request, slug: str):
     settings = appsettings.load_settings(_settings_file(request))
     sftp_state = sftpupload.read_state(registry.tenant_dir(_tenants_root(request), slug))
     files = extractfiles.discover_files(tables_dir)
-    if (sftp_state or {}).get("state") == "done":
-        files = []  # delivered: the encrypted archives replace the raw listing
+    if (sftp_state or {}).get("state") == "done" and batches:
+        # Delivered: the encrypted archives replace the raw listing — but only
+        # while the newest archive batch is newer than every raw extract file.
+        # A newer run's files are undelivered data (hiding them made a fresh
+        # extract look missing), and a bare "done" with no batches hid files
+        # behind an empty page.
+        newest_batch = max(
+            (_extracts_root(request) / slug / "encrypted" / b["batch_id"]).stat().st_mtime
+            for b in batches
+        )
+        newest_raw = max(
+            (tables_dir / f["rel"]).stat().st_mtime for f in files
+        ) if files else 0.0
+        if newest_batch >= newest_raw:
+            files = []
     return {
         "files": files,
         "sftp_upload": sftp_state,
