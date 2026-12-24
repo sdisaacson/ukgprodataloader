@@ -15,7 +15,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, roles, runner, secretsio, sftpupload
+from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, roles, runner, runprogress, secretsio, sftpupload
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
 
@@ -260,6 +260,22 @@ def tenant_detail(request: Request, slug: str):
         "sftp_upload": sftpupload.read_state(tenant_dir),
         "secrets_set": {name: f"UKG_{name.upper()}" in secrets
                         for name in ("api_key", "client_id", "username", "password")},
+    }
+
+
+@api_router.get("/tenants/{slug}/runs", dependencies=[Depends(roles.guard_tenant)])
+def tenant_runs(request: Request, slug: str):
+    """Current run with live per-stage progress, plus finished-run history
+    (runs.jsonl, newest first). Progress comes from run.log request lines,
+    metrics facts, and the window-matched estimate — never from the pipeline
+    process itself."""
+    _tenant_or_404(request, slug)
+    tenant_dir = registry.tenant_dir(_tenants_root(request), slug)
+    status = runner.effective_status(tenant_dir)
+    return {
+        "current": {**_status_payload(status),
+                    "progress": runprogress.build_progress(tenant_dir, status)},
+        "history": runner.read_runs(tenant_dir),
     }
 
 
