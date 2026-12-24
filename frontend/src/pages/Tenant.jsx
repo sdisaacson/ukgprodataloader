@@ -5,11 +5,15 @@ import StatusChip from "../components/StatusChip";
 import Confirm from "../components/Confirm";
 import * as XLSX from "xlsx";
 
+// api_key/client_id/username render as visible text: hidden password-type
+// inputs get autofilled by browser password managers with a saved site login,
+// which once stored a login as an API key. The password stays masked with
+// new-password autocomplete so managers offer nothing pre-saved.
 const SECRET_FIELDS = [
-  ["api_key", "API key"],
-  ["client_id", "Client ID"],
-  ["username", "Username"],
-  ["password", "Password"],
+  ["api_key", "API key", "text"],
+  ["client_id", "Client ID", "text"],
+  ["username", "Username", "text"],
+  ["password", "Password", "password"],
 ];
 
 function isoDay(offsetDays = 0) {
@@ -639,10 +643,12 @@ export default function Tenant() {
         <form onSubmit={saveSettings}>
           <label>Display name <input name="display_name" defaultValue={tenant.display_name} /></label>
           <label>Base URL <input name="base_url" defaultValue={tenant.base_url} /></label>
-          {SECRET_FIELDS.map(([name, label]) => (
+          {SECRET_FIELDS.map(([name, label, type]) => (
             <label key={name}>
               {label}{" "}
-              <input name={name} type="password" autoComplete="off"
+              <input name={name} type={type}
+                autoComplete={type === "password" ? "new-password" : "off"}
+                spellCheck={false}
                 placeholder={tenant.secrets_set[name] ? "saved · leave blank to keep" : ""} />
             </label>
           ))}

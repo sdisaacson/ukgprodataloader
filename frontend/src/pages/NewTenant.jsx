@@ -2,13 +2,17 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 
+// Credential fields are plain text on purpose: hidden password-type inputs
+// invite browser password managers to autofill a saved site login over them,
+// which once stored "admin" as an API key. The password field keeps its type
+// with new-password autocomplete so managers offer nothing pre-saved.
 const FIELDS = [
-  ["display_name", "Display name", "text"],
-  ["base_url", "Base URL", "text"],
-  ["api_key", "API key", "password"],
-  ["client_id", "Client ID", "password"],
-  ["username", "Username", "password"],
-  ["password", "Password", "password"],
+  ["display_name", "Display name", "text", "off"],
+  ["base_url", "Base URL", "text", "off"],
+  ["api_key", "API key", "text", "off"],
+  ["client_id", "Client ID", "text", "off"],
+  ["username", "Username", "text", "off"],
+  ["password", "Password", "password", "new-password"],
 ];
 
 export default function NewTenant() {
@@ -37,9 +41,13 @@ export default function NewTenant() {
       <h1>New tenant</h1>
       {error && <p className="error">{error}</p>}
       <form onSubmit={submit}>
-        {FIELDS.map(([name, label, type]) => (
+        {FIELDS.map(([name, label, type, autoComplete]) => (
           <label key={name}>
-            {label} <input name={name} type={type} required={name === "display_name" || name === "base_url"} />
+            {label}{" "}
+            <input name={name} type={type} autoComplete={autoComplete}
+              spellCheck={false}
+              required={name === "display_name" || name === "base_url"
+                || FIELDS.slice(2).some(([n]) => n === name)} />
           </label>
         ))}
         <button type="submit" disabled={busy}>

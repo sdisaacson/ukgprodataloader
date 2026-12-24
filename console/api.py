@@ -217,6 +217,15 @@ def tenant_create(request: Request, body: NewTenantRequest = NewTenantRequest())
     # would leave a tenant directory without settings
     if not body.base_url.strip():
         raise HTTPException(status_code=422, detail={"error": "base_url must be non-empty"})
+    missing = [
+        field for field in ("api_key", "client_id", "username", "password")
+        if not getattr(body, field).strip()
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "missing required credential(s): " + ", ".join(missing)},
+        )
     try:
         slug = registry.create_tenant(_tenants_root(request), body.display_name)
     except ValueError as e:

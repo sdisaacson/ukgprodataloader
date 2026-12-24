@@ -94,6 +94,17 @@ def test_tenant_create_blank_base_url_is_422_and_materializes_nothing(client, tm
     assert not (tmp_path / "tenants" / "ok-name").exists()
 
 
+def test_tenant_create_without_credentials_is_422_and_materializes_nothing(client, tmp_path):
+    """A tenant created without its UKG credentials can only fail its first
+    run with an opaque gateway error — refuse the create instead."""
+    for missing in ("api_key", "client_id", "username", "password"):
+        body = {**NEW_TENANT_FORM, missing: ""}
+        r = client.post("/api/tenants", json=body)
+        assert r.status_code == 422, (missing, r.status_code)
+        assert missing in r.json()["error"], (missing, r.json())
+    assert not (tmp_path / "tenants" / "retail-department").exists()
+
+
 def test_run_rejects_malformed_dates(client, tmp_path):
     """A bad date is a 422 JSON error, never a 500, and spawns no run
     (start_run validates dates before any state change)."""
