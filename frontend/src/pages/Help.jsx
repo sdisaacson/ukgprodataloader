@@ -233,6 +233,125 @@ export default function Help() {
         </table>
       </Stage>
 
+      <Stage kicker="Under the hood" title="dlt: how the data actually moves">
+        <p>
+          The stages above decide <em>what</em> to request from UKG. dlt is the
+          library that does the moving: it paginates, retries, types the
+          columns, and writes the files that end up on a tenant&rsquo;s Files
+          page. It has no dashboard of its own here — it is plumbing, and
+          knowing where its settings live explains most of its behavior.
+        </p>
+
+        <h3>The .toml files worth knowing</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>What lives there</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>.dlt/config.toml</code></td>
+              <td>
+                Non-secret settings: the retry policy (10 attempts, 1.5&times;
+                backoff, 120&thinsp;s timeout), the destination —{" "}
+                <code>filesystem</code> — and its <code>bucket_url</code>{" "}
+                (where files land), plus{" "}
+                <code>disable_compression</code> so extracts stay plain
+                readable <code>.csv</code>/<code>.jsonl</code> instead of
+                gzip.
+              </td>
+            </tr>
+            <tr>
+              <td><code>.dlt/secrets.toml</code></td>
+              <td>
+                Credentials: the UKG tenant keys, the service account, and
+                optionally <code>START_DATE</code>/<code>END_DATE</code>.
+                Code reads them only through{" "}
+                <code>dlt.secrets[…]</code> — values are never printed,
+                logged, or written to extracts.
+              </td>
+            </tr>
+            <tr>
+              <td><code>.dlt/state</code>, <code>.dlt/data</code></td>
+              <td>
+                dlt&rsquo;s local working area: schema records and load
+                bookkeeping between runs. Safe to inspect, no credentials.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="note">
+          The console never edits the repo&rsquo;s config. Before each
+          tenant&rsquo;s run it writes a fresh{" "}
+          <code>.dlt/config.toml</code> inside that tenant&rsquo;s own
+          directory, with <code>bucket_url</code> pointing at{" "}
+          <code>&lt;extracts root&gt;/&lt;tenant-slug&gt;/data_extracts</code>{" "}
+          — one dlt destination per tenant, so tenants never share files.
+        </p>
+
+        <h3>Folders worth knowing</h3>
+        <ul>
+          <li>
+            <code>&lt;extracts root&gt;/&lt;tenant-slug&gt;/data_extracts/ukg_extracts/&lt;table&gt;/</code>{" "}
+            — dlt&rsquo;s output: part files per run, and (for pay statements)
+            one <code>.jsonl</code> file per API page. Consolidation merges
+            them into the single <code>&lt;table&gt;.csv</code> the Files page
+            shows.
+          </li>
+          <li>
+            <code>pipeline_metrics.sqlite</code> — one row per stage per run:
+            rows, bytes, duration, and failure notes. The Metrics page reads
+            it; a failed stage is recorded here too, not silently dropped.
+          </li>
+          <li>
+            <code>.dlt/.workspace</code> — marks the dlthub workspace (the
+            project root). Tooling uses it, the pipeline itself does not.
+          </li>
+        </ul>
+
+        <h3>What dlt is doing inside each stage</h3>
+        <p>
+          Every stage except pay statements runs as{" "}
+          <code>pipeline.run(resource(), loader_file_format=…)</code>. Inside
+          that call dlt works in three phases:
+        </p>
+        <ol>
+          <li>
+            <strong>Extract</strong> — the generator (one of the stages above)
+            yields plain Python dicts row by row. dlt buffers them in bounded
+            chunks, which is why a long run never holds a whole table in
+            memory.
+          </li>
+          <li>
+            <strong>Normalize</strong> — dlt resolves the schema (column
+            names, money as exact decimals, dates parsed) and writes the
+            buffered rows into a <em>load package</em>: part files in the
+            requested format, uncompressed per config.
+          </li>
+          <li>
+            <strong>Load</strong> — the filesystem destination places those
+            part files under <code>bucket_url/ukg_extracts/&lt;table&gt;/</code>.
+            Every resource uses <code>replace</code>, so each run rewrites a
+            table&rsquo;s files completely — the Start/Stop window defines
+            what is in them, and nothing is appended from earlier runs.
+          </li>
+        </ol>
+        <p>
+          After Load, project code consolidates the part files into one{" "}
+          <code>&lt;table&gt;.csv</code>, and the stage&rsquo;s metrics are
+          recorded whether it succeeded or failed.
+        </p>
+        <p className="note">
+          Pay statements are the one exception: they bypass{" "}
+          <code>pipeline.run()</code> entirely. The runner POSTs per pay group
+          and writes one <code>.jsonl</code> file per API page itself,
+          recording its own metrics — because at that point dlt&rsquo;s trace
+          would still belong to the previous stage.
+        </p>
+      </Stage>
+
       <Stage kicker="After the run" title="Pages become tables, tables become checks">
         <p>
           Every paged response lands on disk as <code>.jsonl</code> page files
