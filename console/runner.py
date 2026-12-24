@@ -17,6 +17,44 @@ GRACE_SECONDS = 10
 
 STATUS_FILE = "run.status"
 LOG_FILE = "run.log"
+RUNS_FILE = "runs.jsonl"
+
+
+def archive_run(tenant_dir: Path, status: "RunStatus") -> None:
+    """Append one finished run to runs.jsonl (single-line write). Best-effort
+    for callers: they must not let a history failure flip a run's outcome."""
+    record = {
+        "state": status.state,
+        "started": status.started,
+        "ended": status.ended,
+        "exit_code": status.exit_code,
+        "reason": status.reason,
+        "start_date": status.start_date,
+        "end_date": status.end_date,
+    }
+    with (Path(tenant_dir) / RUNS_FILE).open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
+def read_runs(tenant_dir: Path, limit: int = 50) -> list[dict]:
+    """Finished runs, newest first; corrupt lines are skipped, never raised."""
+    try:
+        text = (Path(tenant_dir) / RUNS_FILE).read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError, UnicodeDecodeError):
+        return []
+    runs: list[dict] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict):
+            runs.append(rec)
+    runs.reverse()
+    return runs[:limit]
 
 
 class RunError(Exception):
@@ -192,6 +230,7 @@ def effective_status(tenant_dir: Path) -> RunStatus:
             end_date=status.end_date,
         )
         write_status(tenant_dir, failed)
+        archive_run(tenant_dir, failed)
         return failed
     return status
 
@@ -300,6 +339,7 @@ def _watch(
                 end_date=end_date,
             ),
         )
+        archive_run(tenant_dir, read_status(tenant_dir))
     finally:
         RUNS.pop(slug, None)
 
@@ -317,18 +357,17 @@ def _finish_cancel(
     if read_status(tenant_dir).pid != pid:
         return  # a newer run owns this dir now; don't clobber its status
     _note_cancelled(tenant_dir)
-    write_status(
-        tenant_dir,
-        RunStatus(
-            state="cancelled",
-            pid=pid,
-            started=started,
-            ended=_now_iso(),
-            reason="cancelled",
-            start_date=start_date,
-            end_date=end_date,
-        ),
+    final = RunStatus(
+        state="cancelled",
+        pid=pid,
+        started=started,
+        ended=_now_iso(),
+        reason="cancelled",
+        start_date=start_date,
+        end_date=end_date,
     )
+    write_status(tenant_dir, final)
+    archive_run(tenant_dir, final)
 
 
 def start_run(
