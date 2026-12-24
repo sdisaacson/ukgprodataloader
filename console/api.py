@@ -636,31 +636,6 @@ def _numeric_jsonl_columns(path: Path) -> list[str]:
     return [k for k, n in is_num.items() if n and seen.get(k)]
 
 
-def _stringify_nested(table: pa.Table) -> pa.Table:
-    """Replace list/struct/map columns with their JSON text.
-
-    Perspective's engine aborts on ragged list columns (e.g. a row whose
-    deductions array holds 5 entries next to earnings holding 3); nested
-    values ship as readable JSON strings instead, top-level columns as-is.
-    """
-    import json as _json
-
-    for i, field in enumerate(table.schema):
-        t = field.type
-        if (
-            pa.types.is_list(t)
-            or pa.types.is_large_list(t)
-            or pa.types.is_struct(t)
-            or pa.types.is_map(t)
-        ):
-            col = table.column(i)
-            as_str = pa.array(
-                [None if v is None else _json.dumps(v, default=str) for v in col.to_pylist()]
-            )
-            table = table.set_column(i, field.with_type(pa.string()), as_str)
-    return table
-
-
 def _extracts_root(request: Request):
     return appsettings.load_settings(_settings_file(request)).extracts_root
 
@@ -784,25 +759,70 @@ def tenant_file_view_meta(request: Request, slug: str, file: str = Query(default
     return {"columns": _numeric_columns_config(path)}
 
 
+def _serve_raw_concat(extracts_root, slug: str, tables_dir, table: str,
+                      renames: dict):
+    """Serve every part of one multi-part raw table from its concat cache —
+    refresh first, validate bytes, force-rebuild a corrupt cache (mirrors
+    the joined-table endpoint)."""
+    try:
+        joindata.refresh_raw(extracts_root, slug, table)
+    except Exception:  # noqa: BLE001 — fall through to whatever is cached
+        pass
+    cache = joindata.raw_cache_path(extracts_root, slug, table)
+    if cache is None or not cache.is_file():
+        raise HTTPException(
+            status_code=404, detail={"error": f"unknown table: {table}"})
+    content = cache.read_bytes()
+    try:
+        pa.ipc.open_file(pa.BufferReader(content)).schema
+    except Exception:  # noqa: BLE001 — corrupt cache newer than its sources
+        if not joindata.rebuild_raw(extracts_root, slug, table):
+            raise HTTPException(
+                status_code=400, detail={"error": f"cannot parse {table}"}
+            ) from None
+        content = cache.read_bytes()
+    if renames:
+        obj = _apply_rename(pa.ipc.open_file(pa.BufferReader(content)).read_all(), renames)
+        sink = pa.BufferOutputStream()
+        with pa.ipc.new_file(sink, obj.schema) as writer:
+            writer.write_table(obj)
+        content = sink.getvalue().to_pybytes()
+    return Response(content=content, media_type="application/vnd.apache.arrow.file")
+
+
 @api_router.get("/tenants/{slug}/files/data", dependencies=[Depends(roles.guard_tenant)])
 def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=""),
-                         rename: str = Query(default="")):
+                         table: str = Query(default=""), rename: str = Query(default="")):
     _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
-    path = extractfiles.resolve_extract_file(tables_dir, file)
-    if path is None:
-        raise HTTPException(status_code=404, detail={"error": f"unknown extract file: {file}"})
     renames = _parse_rename(rename)
+    if table:
+        # grouped raw table: every part of one extract table as one Arrow
+        # table. Single-part groups serve the one file directly; multi-part
+        # groups go through the concat cache (built once per extract state).
+        parts = joindata.raw_parts(tables_dir, table)
+        if parts is None:
+            raise HTTPException(
+                status_code=404, detail={"error": f"unknown table: {table}"})
+        if len(parts) == 1:
+            path = parts[0]
+        else:
+            return _serve_raw_concat(extracts_root, slug, tables_dir, table, renames)
+    else:
+        path = extractfiles.resolve_extract_file(tables_dir, file)
+        if path is None:
+            raise HTTPException(
+                status_code=404, detail={"error": f"unknown extract file: {file}"})
     try:
         if path.suffix == ".jsonl":
-            table = _stringify_nested(pa.json.read_json(path))
+            table_obj = extractfiles.stringify_nested(pa.json.read_json(path))
         else:
             # The DBAs' contract: values display exactly as written. Read every
             # CSV column as a string so inference can't rewrite "4500.00" to 4500.
             schema = pa.csv.read_csv(path).schema
             convert = pa.csv.ConvertOptions(column_types={f.name: pa.string() for f in schema})
-            table = pa.csv.read_csv(path, convert_options=convert)
+            table_obj = pa.csv.read_csv(path, convert_options=convert)
     except (pa.ArrowInvalid, pa.ArrowIOError, OSError) as exc:
         # partially-written or corrupt files are reachable from the listing;
         # a parse failure is a client-visible 4xx, never a 500
@@ -810,10 +830,10 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
             status_code=400, detail={"error": f"cannot parse {file}: {str(exc)[:200]}"}
         ) from None
     if renames:
-        table = _apply_rename(table, renames)
+        table_obj = _apply_rename(table_obj, renames)
     sink = pa.BufferOutputStream()
-    with pa.ipc.new_file(sink, table.schema) as writer:
-        writer.write_table(table)
+    with pa.ipc.new_file(sink, table_obj.schema) as writer:
+        writer.write_table(table_obj)
     return Response(
         content=sink.getvalue().to_pybytes(),
         media_type="application/vnd.apache.arrow.file",
@@ -883,15 +903,30 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
         joined = []
     tables = [{**entry, "kind": "joined"} for entry in joined]
     counts = (extractfiles.read_row_counts(tables_dir) or {}).get("files", {})
+    # one sidebar entry per extract table, not per part file: picking
+    # company_pay_statements loads all of its parts as one table
+    groups: dict[str, list[dict]] = {}
     for f in extractfiles.discover_files(tables_dir):
-        columns = _csv_columns(tables_dir / f["rel"])
+        groups.setdefault(f["table"], []).append(f)
+    for name, files in sorted(groups.items()):
+        rels = [f["rel"] for f in files]
+        rows = sum(counts.get(rel) or 0 for rel in rels) or None
+        cols = max((len(_csv_columns(tables_dir / rel)) for rel in rels), default=0)
+        columns = _csv_columns(tables_dir / rels[0]) if len(files) == 1 else []
+        if len(files) > 1:
+            # multi-part groups: exact columns only once the concat is built
+            cache = joindata.raw_cache_path(extracts_root, slug, name)
+            if cache is not None and cache.is_file():
+                meta = joindata.refresh_raw(extracts_root, slug, name)
+                if meta:
+                    cols, columns = meta["cols"], meta.get("columns", [])
         tables.append({
-            "name": f["table"],
-            "kind": "raw",
-            "rel": f["rel"],
-            "rows": counts.get(f["rel"]),
-            "cols": len(columns),
+            "name": name,
+            "kind": "rawtable",
+            "rows": rows,
+            "cols": cols,
             "columns": columns,
+            "parts": len(files),
             "built_at": None,
             "stale": None,
         })

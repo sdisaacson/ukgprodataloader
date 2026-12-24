@@ -78,11 +78,11 @@ def test_tables_lists_joined_and_raw(client, tmp_path):
     assert r.status_code == 200, r.text
     tables = r.json()["tables"]
     joined = [t for t in tables if t["kind"] == "joined"]
-    raw = [t for t in tables if t["kind"] == "raw"]
+    raw = [t for t in tables if t["kind"] == "rawtable"]
     assert [t["name"] for t in joined] == ["employees"]
     assert joined[0]["rows"] == 1 and joined[0]["stale"] is False
     register = next(t for t in raw if t["name"] == "pay_register")
-    assert register["rel"] == "pay_register/pay_register.csv"
+    assert register["parts"] == 1
     assert register["cols"] == 2
 
 
@@ -98,7 +98,7 @@ def test_tables_cols_from_quoted_header(client, tmp_path):
     _seed(_tables_dir(tmp_path), "person_details", 'employee_id,"full,name"',
           ['E1,"a,b"'])
     r = client.get("/api/tenants/retail-department/workspaces/tables")
-    raw = {t["name"]: t for t in r.json()["tables"] if t["kind"] == "raw"}
+    raw = {t["name"]: t for t in r.json()["tables"] if t["kind"] == "rawtable"}
     assert raw["person_details"]["cols"] == 2  # parsed fields, not commas
 
 
@@ -172,7 +172,7 @@ def test_tables_survives_refresh_failure(client, tmp_path, monkeypatch):
     r = client.get("/api/tenants/retail-department/workspaces/tables")
     assert r.status_code == 200  # raw listing survives a joined-table failure
     tables = r.json()["tables"]
-    assert [t["kind"] for t in tables] == ["raw"]
+    assert [t["kind"] for t in tables] == ["rawtable"]
 
 
 def test_tables_listing_includes_columns(client, tmp_path):
@@ -183,7 +183,7 @@ def test_tables_listing_includes_columns(client, tmp_path):
     tables = r.json()["tables"]
     joined = next(t for t in tables if t["kind"] == "joined")
     assert joined["columns"] == ["employee_id", "person__first_name"]
-    raw = next(t for t in tables if t["kind"] == "raw")
+    raw = next(t for t in tables if t["kind"] == "rawtable")
     assert raw["columns"] == ["employee_id", "first_name"]
 
 

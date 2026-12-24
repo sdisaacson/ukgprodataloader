@@ -285,3 +285,95 @@ def rebuild(extracts_root, slug: str, name: str) -> bool:
         "signature": _signature(_source_mtimes(tables_dir, sources)),
     })
     return True
+
+
+# --- grouped raw tables (sidebar loads all parts of one extract table) ---
+
+
+def raw_parts(tables_dir: Path, name: str) -> list[Path] | None:
+    """Every part file of one raw table group, in name order — or None when
+    the name is not a real extract table. This is the ?table= allowlist: no
+    separators, no dot names, only children of the tenant's tables dir."""
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    table_dir = tables_dir / name
+    if not table_dir.is_dir():
+        return None
+    parts = [
+        p for p in sorted(table_dir.iterdir(), key=lambda e: e.name)
+        if p.is_file() and p.suffix in (".csv", ".jsonl")
+    ]
+    return parts or None
+
+
+def raw_cache_path(extracts_root, slug: str, name: str) -> Path | None:
+    """Concat-cache location for a multi-part raw table; None for unknown
+    names and single-part groups (those serve the one file directly)."""
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    parts = raw_parts(tables_dir, name)
+    if parts is None or len(parts) < 2:
+        return None
+    return joined_dir(extracts_root, slug) / f"raw_{name}.arrow"
+
+
+def _read_raw_part(part: Path) -> pa.Table:
+    if part.suffix == ".jsonl":
+        table = extractfiles.stringify_nested(pa.json.read_json(part))
+    else:
+        schema = pa.csv.read_csv(part).schema
+        convert = pa.csv.ConvertOptions(column_types={f.name: pa.string() for f in schema})
+        table = pa.csv.read_csv(part, convert_options=convert)
+    # one uniform all-string schema: parts of a group drift (93-207 columns
+    # across pay-statement files), and mixed types would break the concat
+    return table.cast(pa.schema([(f.name, pa.string()) for f in table.schema]))
+
+
+def _build_raw_concat(parts: list[Path]) -> pa.Table:
+    tables = [_read_raw_part(p) for p in parts]
+    return pa.concat_tables(tables, promote_options="default")
+
+
+def refresh_raw(extracts_root, slug: str, name: str) -> dict | None:
+    """Build or reuse the concat cache for one multi-part raw table; returns
+    its meta (rows/cols/columns) or None. A failing rebuild degrades to the
+    previous cache instead of raising."""
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    parts = raw_parts(tables_dir, name)
+    if parts is None or len(parts) < 2:
+        return None
+    cache = joined_dir(extracts_root, slug) / f"raw_{name}.arrow"
+    mtimes = {p.name: p.stat().st_mtime_ns for p in parts}
+    meta = _read_meta(cache) if cache.is_file() else None
+    if meta is not None and meta["signature"] == _signature(mtimes):
+        return meta
+    try:
+        table = _build_raw_concat(parts)
+    except Exception:  # noqa: BLE001 — a bad part must not break the endpoint
+        return meta
+    _write_cache(cache, table)
+    meta = {"v": META_VERSION, "rows": table.num_rows,
+            "cols": len(table.schema), "columns": list(table.column_names),
+            "signature": _signature(mtimes)}
+    _write_meta(cache, meta)
+    return meta
+
+
+def rebuild_raw(extracts_root, slug: str, name: str) -> bool:
+    """Force-rebuild one raw concat cache (the data endpoint's corrupt-cache
+    recovery, mirroring rebuild())."""
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    parts = raw_parts(tables_dir, name)
+    if parts is None or len(parts) < 2:
+        return False
+    try:
+        table = _build_raw_concat(parts)
+    except Exception:  # noqa: BLE001 — the caller turns failure into a 4xx
+        return False
+    cache = joined_dir(extracts_root, slug) / f"raw_{name}.arrow"
+    mtimes = {p.name: p.stat().st_mtime_ns for p in parts}
+    _write_cache(cache, table)
+    _write_meta(cache, {"v": META_VERSION, "rows": table.num_rows,
+                        "cols": len(table.schema),
+                        "columns": list(table.column_names),
+                        "signature": _signature(mtimes)})
+    return True

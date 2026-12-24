@@ -5,6 +5,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pyarrow as pa
+
 TABLES_SUBPATH = ("data_extracts", "ukg_extracts")
 PAGE_TABLE = "company_pay_statements"
 
@@ -158,3 +160,28 @@ def format_bytes(n: int | float) -> str:
             return f"{size:,.0f} {unit}" if unit == "B" else f"{size:,.1f} {unit}"
         size /= 1024
     return f"{size:,.0f} {last}" if last == "B" else f"{size:,.1f} {last}"
+
+
+def stringify_nested(table: "pa.Table") -> "pa.Table":
+    """Replace list/struct/map columns with their JSON text.
+
+    Perspective's engine aborts on ragged list columns (e.g. a row whose
+    deductions array holds 5 entries next to earnings holding 3); nested
+    values ship as readable JSON strings instead, top-level columns as-is.
+    """
+    import json as _json
+
+    for i, field in enumerate(table.schema):
+        t = field.type
+        if (
+            pa.types.is_list(t)
+            or pa.types.is_large_list(t)
+            or pa.types.is_struct(t)
+            or pa.types.is_map(t)
+        ):
+            col = table.column(i)
+            as_str = pa.array(
+                [None if v is None else _json.dumps(v, default=str) for v in col.to_pylist()]
+            )
+            table = table.set_column(i, field.with_type(pa.string()), as_str)
+    return table
