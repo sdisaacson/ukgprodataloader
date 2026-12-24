@@ -39,10 +39,27 @@ def fetch(name: str) -> None:
         shutil.move(str(src), str(target))
 
 
+def assets_current() -> bool:
+    """True when the pinned assets are already in place (version stamp matches
+    and every package has its dist) — the Dockerfile context normally carries
+    them, so builds stay offline and never hang on a slow registry."""
+    stamp = DEST / ".version"
+    try:
+        return (stamp.read_text(encoding="utf-8").strip() == VERSION
+                and all((DEST / n / "dist").is_dir() for n in PACKAGES))
+    except OSError:
+        return False
+
+
 def main() -> None:
+    if assets_current():
+        print(f"perspective assets {VERSION} already present; skipping fetch")
+        return
     for name in PACKAGES:
         fetch(name)
         print(f"fetched {name} {VERSION}")
+    DEST.mkdir(parents=True, exist_ok=True)
+    (DEST / ".version").write_text(f"{VERSION}\n", encoding="utf-8")
     print(f"assets in {DEST}")
 
 
