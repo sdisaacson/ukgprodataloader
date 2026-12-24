@@ -226,19 +226,17 @@ function Sidebar({ open, onToggle, slug, joined, raw, onPick, onNewJoin,
     );
   }
 
-  const row = (key, label, badge, parts, descriptor) => (
+  const row = (key, label, descriptor) => (
     <button type="button" key={key} data-table-key={key}
       onClick={() => onPick(descriptor)}
       title={label}
       style={{ display: "flex", gap: "0.5rem", width: "100%", alignItems: "baseline",
         border: "none", background: "transparent", color: "inherit",
         padding: "0.3rem 0.5rem", cursor: "pointer", textAlign: "left" }}>
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+        fontSize: "12px" }}>
         {label}
       </span>
-      <small style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
-        {parts > 1 ? `${parts}·` : ""}{badge}
-      </small>
     </button>
   );
 
@@ -327,16 +325,13 @@ function Sidebar({ open, onToggle, slug, joined, raw, onPick, onNewJoin,
       {joined.length > 0 && (
         <>
           <h3 style={{ margin: "0.4rem 0.5rem 0.1rem", fontSize: "0.85rem" }}>Joined tables</h3>
-          {joined.map((t) => row(t.name, t.name, `${t.rows ?? "?"} × ${t.cols ?? "?"}`, 1,
-            { name: t.name, kind: "joined" }))}
+          {joined.map((t) => row(t.name, t.name, { name: t.name, kind: "joined" }))}
         </>
       )}
       {raw.length > 0 && (
         <>
           <h3 style={{ margin: "0.5rem 0.5rem 0.1rem", fontSize: "0.85rem" }}>Raw extracts</h3>
-          {raw.map((t) => row(`table:${t.name}`, t.name,
-            `${t.rows ?? "?"} × ${t.cols ?? "?"}`, t.parts ?? 1,
-            { name: t.name, kind: "rawtable" }))}
+          {raw.map((t) => row(`table:${t.name}`, t.name, { name: t.name, kind: "rawtable" }))}
         </>
       )}
       {total === 0 && (
