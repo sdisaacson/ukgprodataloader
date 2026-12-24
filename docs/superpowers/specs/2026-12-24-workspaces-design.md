@@ -96,3 +96,67 @@ panels; editing joined-table definitions.
 Exact test fixtures, endpoint error codes beyond the obvious (404 unknown
 table, 401/404 guard behavior), copy in the empty states, panel default view
 (grid).
+
+## v2 — full-height grid, file drawer, client-side joins (approved 2026-12-24)
+
+User asks: the perspective area should fill the viewport like the extract-files
+viewer; tables are chosen from a slide-in drawer instead of the header select;
+and tables can be joined in the browser, not only by the Python builder.
+
+### The verified client join surface (perspective 5.12 self-hosted build)
+
+Probed in-browser; the UI is designed around these exact constraints:
+
+- `await worker.join(leftTable, rightTable, "on", {join_type})` on the shared
+  worker returns a real Perspective table (panel-loadable). `table.join` does
+  not exist on table proxies; `view()` is a thenable.
+- `join_type` is `inner` (default) | `left` | `outer`. No `right` — swapping
+  sides expresses it.
+- The key is ONE string column that must exist by the same name in both
+  tables (`Abort(): Column … not found in right table`). No multi-key.
+- Any other same-named column on both sides aborts the join
+  (`Column "company" exists in both tables`); JoinOptions has no suffix
+  fields. There is no `add_computed` in this build, so no composite keys.
+
+Consequences: renames happen server-side at fetch time (tables are immutable
+in the browser); the two-key pay-register ⋈ deductions join stays the
+server-built `pay_events` table; same-name key hops are the primary flow
+(every CSV carries `employee_id`; `employee_employment_details` also carries
+`employee_number`, bridging to the pay-statement JSONLs).
+
+### Backend
+
+- `GET …/workspaces/tables` entries gain `columns` (name list): raw from the
+  header-line read, joined from the meta sidecar. One listing powers both the
+  drawer and the join builder's key dropdowns — no schema-sized fetches.
+- Both data endpoints gain an optional validated `rename=old:new,…` param
+  (bounded count, non-empty names, no duplicate targets, unknown column →
+  400), applied via pyarrow `rename_columns` before serialization. The join
+  builder auto-prefixes colliding non-key columns (`<table>__name`) and, when
+  the two sides name their key differently, renames the right key to match.
+- `joindata` meta sidecar gains a version + `columns`; sidecars without the
+  version are treated stale so existing caches rebuild once.
+
+### Page
+
+- The perspective area fills the viewport below a slim header — one panel
+  looks exactly like the files viewer. Panels tile a 2-column grid; every
+  tile is a live viewer (own worker, own config). A ⛶ on a panel maximizes
+  it to the whole area (others hidden, state kept); ⤡ restores the grid.
+- File drawer: slides in over the right edge; grouped Joined tables / Raw
+  extracts with rows×cols badges; click adds a panel; stays open; ✕/Esc
+  closes; "new join…" opens the join builder inside it.
+- Join builder (in the drawer): left table, right table, key (dropdown of
+  columns present in both sides; when none share a name, per-side key
+  pickers with the right key renamed server-side), join type inner/left/
+  outer. The join runs in the browser worker; the result lands as a panel.
+- Saved panels gain kind `clientjoin` `{left, right, key, keyRight?,
+  join_type}` — reloading re-fetches the renamed sides and re-executes the
+  join. `sanitizeSaved` validates the nested shape. Existing saved
+  workspaces load unchanged.
+
+### Non-goals (v2)
+
+Right-join button (swap sides instead); user-editable rename maps; join
+chains of more than two tables in one step; drag-resize tiles.
+
