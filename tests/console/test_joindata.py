@@ -196,3 +196,61 @@ def test_listing_survives_corrupt_or_unreadable_cache(tmp_path):
         os.chmod(cache, 0o600)
     assert again[0]["rows"] == first[0]["rows"]
     assert again[0]["cols"] == first[0]["cols"]
+
+
+def test_meta_sidecar_has_version_and_columns(tmp_path):
+    import json
+
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    meta_path = joindata._meta_path(
+        joindata.cache_path(extracts_root, "acme", "employees"))
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["v"] == 2
+    assert meta["columns"] == ["employee_id", "person__first_name"]
+
+
+def test_v1_sidecar_upgrades_without_losing_the_table(tmp_path):
+    import json
+
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    # a cache built by v1: its sidecar carries no version field
+    meta_path = joindata._meta_path(
+        joindata.cache_path(extracts_root, "acme", "employees"))
+    old = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta_path.write_text(
+        json.dumps({k: old[k] for k in ("rows", "cols", "signature")}),
+        encoding="utf-8",
+    )
+    entries = joindata.refresh(extracts_root, "acme")
+    assert [e["name"] for e in entries] == ["employees"]  # still served,
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["v"] == 2 and meta["columns"]  # after exactly one rebuild
+
+
+def test_delivered_tenant_v1_sidecar_migrates_from_cache_alone(tmp_path):
+    import json
+    import shutil
+
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    meta_path = joindata._meta_path(
+        joindata.cache_path(extracts_root, "acme", "employees"))
+    old = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta_path.write_text(
+        json.dumps({k: old[k] for k in ("rows", "cols", "signature")}),
+        encoding="utf-8",
+    )
+    shutil.rmtree(tables_dir)  # delivered: raw sources are gone
+    entries = joindata.refresh(extracts_root, "acme")
+    # no sources left to rebuild from — the cache itself must carry the
+    # upgrade, or a delivered tenant silently loses its joined tables
+    assert [e["name"] for e in entries] == ["employees"]
+    assert entries[0]["columns"] == ["employee_id", "person__first_name"]

@@ -785,13 +785,15 @@ def tenant_file_view_meta(request: Request, slug: str, file: str = Query(default
 
 
 @api_router.get("/tenants/{slug}/files/data", dependencies=[Depends(roles.guard_tenant)])
-def tenant_file_data_api(request: Request, slug: str, file: str = Query(default="")):
+def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=""),
+                         rename: str = Query(default="")):
     _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
     path = extractfiles.resolve_extract_file(tables_dir, file)
     if path is None:
         raise HTTPException(status_code=404, detail={"error": f"unknown extract file: {file}"})
+    renames = _parse_rename(rename)
     try:
         if path.suffix == ".jsonl":
             table = _stringify_nested(pa.json.read_json(path))
@@ -807,6 +809,8 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
         raise HTTPException(
             status_code=400, detail={"error": f"cannot parse {file}: {str(exc)[:200]}"}
         ) from None
+    if renames:
+        table = _apply_rename(table, renames)
     sink = pa.BufferOutputStream()
     with pa.ipc.new_file(sink, table.schema) as writer:
         writer.write_table(table)
@@ -817,6 +821,40 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
 
 
 # --- workspaces (joined tables + panel sources) ---
+
+
+def _parse_rename(raw: str) -> dict[str, str]:
+    """`rename=old:new,old:new` → dict. A malformed pair is a client 400,
+    never a silent drop: the join builder computed these, and a dropped
+    rename would join on the wrong column."""
+    if not raw:
+        return {}
+    pairs = raw.split(",")
+    if len(pairs) > 4000:
+        raise HTTPException(
+            status_code=400, detail={"error": "too many rename pairs"})
+    renames: dict[str, str] = {}
+    for pair in pairs:
+        old, sep, new = pair.partition(":")
+        if not sep or not old or not new or old in renames or new in renames.values():
+            raise HTTPException(
+                status_code=400, detail={"error": f"bad rename pair: {pair[:80]}"})
+        renames[old] = new
+    return renames
+
+
+def _apply_rename(table: pa.Table, renames: dict[str, str]) -> pa.Table:
+    """Rename Arrow columns for the workspaces join builder; unknown sources
+    or targets that collide with surviving names are client 400s, not 500s."""
+    missing = [old for old in renames if old not in table.column_names]
+    if missing:
+        raise HTTPException(
+            status_code=400, detail={"error": f"unknown column: {missing[0]}"})
+    names = [renames.get(f.name, f.name) for f in table.schema]
+    if len(set(names)) != len(names):
+        raise HTTPException(
+            status_code=400, detail={"error": "rename collides with existing column"})
+    return table.rename_columns(names)
 
 
 def _csv_columns(path: Path) -> list[str]:
@@ -846,12 +884,14 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
     tables = [{**entry, "kind": "joined"} for entry in joined]
     counts = (extractfiles.read_row_counts(tables_dir) or {}).get("files", {})
     for f in extractfiles.discover_files(tables_dir):
+        columns = _csv_columns(tables_dir / f["rel"])
         tables.append({
             "name": f["table"],
             "kind": "raw",
             "rel": f["rel"],
             "rows": counts.get(f["rel"]),
-            "cols": len(_csv_columns(tables_dir / f["rel"])),
+            "cols": len(columns),
+            "columns": columns,
             "built_at": None,
             "stale": None,
         })
@@ -859,7 +899,8 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
 
 
 @api_router.get("/tenants/{slug}/workspaces/data", dependencies=[Depends(roles.guard_tenant)])
-def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(default="")):
+def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(default=""),
+                               rename: str = Query(default="")):
     _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
     # cache_path is the allowlist: only employees/pay_events ever become a
@@ -867,6 +908,7 @@ def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(d
     path = joindata.cache_path(extracts_root, slug, table)
     if path is None:
         raise HTTPException(status_code=404, detail={"error": "unknown table"})
+    renames = _parse_rename(rename)
     try:
         joindata.refresh(extracts_root, slug)  # first build + staleness catch-up
     except Exception:  # noqa: BLE001 — fall through to whatever is cached
@@ -875,13 +917,21 @@ def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(d
         raise HTTPException(status_code=404, detail={"error": "unknown table"})
     content = path.read_bytes()
     try:
-        pa.ipc.open_file(pa.BufferReader(content)).schema  # metadata-only check
+        reader = pa.ipc.open_file(pa.BufferReader(content))
+        reader.schema  # metadata-only validation  # noqa: B018
     except Exception:  # noqa: BLE001 — corrupt cache newer than its sources
         if not joindata.rebuild(extracts_root, slug, table):
             raise HTTPException(
                 status_code=400, detail={"error": f"cannot parse {table}"}
             ) from None
         content = path.read_bytes()
+        reader = pa.ipc.open_file(pa.BufferReader(content))
+    if renames:
+        table_obj = _apply_rename(reader.read_all(), renames)
+        sink = pa.BufferOutputStream()
+        with pa.ipc.new_file(sink, table_obj.schema) as writer:
+            writer.write_table(table_obj)
+        content = sink.getvalue().to_pybytes()
     return Response(
         content=content,
         media_type="application/vnd.apache.arrow.file",

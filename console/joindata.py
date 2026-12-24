@@ -40,6 +40,10 @@ DEDUCTIONS_SOURCE = "payroll_deductions_history"
 
 JOINED_NAMES = ("employees", "pay_events")
 
+# Sidecar schema version: v2 adds the column-name list (the workspaces page
+# builds its join dropdowns from the listing, never from a schema fetch).
+META_VERSION = 2
+
 # Short column prefixes: person_details -> person__first_name,
 # pay_register -> register__check_amount (readable in a 300-column grid).
 _PREFIXES = {
@@ -169,8 +173,28 @@ def _read_meta(cache: Path) -> dict | None:
         meta = json.loads(_meta_path(cache).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(meta, dict) or "rows" not in meta or "signature" not in meta:
+    if (not isinstance(meta, dict) or meta.get("v") != META_VERSION
+            or "rows" not in meta or "signature" not in meta):
         return None
+    return meta
+
+
+def _migrate_v1_meta(cache: Path) -> dict | None:
+    """One-time upgrade of a v1 sidecar (no version field): re-read the cache
+    to recover rows and column names. Delivered tenants have no sources left,
+    so this full read is the only way they keep serving with columns."""
+    try:
+        table = pa.ipc.open_file(pa.BufferReader(cache.read_bytes())).read_all()
+    except Exception:  # noqa: BLE001 — unreadable cache falls through to rebuild
+        return None
+    meta = {
+        "v": META_VERSION,
+        "rows": table.num_rows,
+        "cols": len(table.schema),
+        "columns": list(table.column_names),
+        "signature": "",  # unknown: sources-present tenants rebuild once
+    }
+    _write_meta(cache, meta)
     return meta
 
 
@@ -197,18 +221,17 @@ def _refresh_one(extracts_root, slug: str, tables_dir: Path, name: str,
             "name": name,
             "rows": meta["rows"],
             "cols": meta["cols"],
+            "columns": meta.get("columns", []),
             "built_at": cache.stat().st_mtime,
             "stale": stale,
         }
 
+    meta = _read_meta(cache) if cache.is_file() else None
+    if cache.is_file() and meta is None:
+        meta = _migrate_v1_meta(cache)
     if not mtimes:
         # every raw source is gone (delivered): the cache is what remains
-        if not cache.is_file():
-            return None
-        meta = _read_meta(cache)
         return cached_entry(meta, stale=False) if meta else None
-
-    meta = _read_meta(cache) if cache.is_file() else None
     if meta is not None and meta["signature"] == _signature(mtimes):
         return cached_entry(meta, stale=False)  # sources unchanged: reuse
 
@@ -216,7 +239,8 @@ def _refresh_one(extracts_root, slug: str, tables_dir: Path, name: str,
     if table is None:
         return cached_entry(meta, stale=True) if meta else None
     _write_cache(cache, table)
-    meta = {"rows": table.num_rows, "cols": len(table.schema),
+    meta = {"v": META_VERSION, "rows": table.num_rows,
+            "cols": len(table.schema), "columns": list(table.column_names),
             "signature": _signature(mtimes)}
     _write_meta(cache, meta)
     return cached_entry(meta, stale=False)

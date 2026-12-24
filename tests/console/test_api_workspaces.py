@@ -173,3 +173,57 @@ def test_tables_survives_refresh_failure(client, tmp_path, monkeypatch):
     assert r.status_code == 200  # raw listing survives a joined-table failure
     tables = r.json()["tables"]
     assert [t["kind"] for t in tables] == ["raw"]
+
+
+def test_tables_listing_includes_columns(client, tmp_path):
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    r = client.get("/api/tenants/retail-department/workspaces/tables")
+    tables = r.json()["tables"]
+    joined = next(t for t in tables if t["kind"] == "joined")
+    assert joined["columns"] == ["employee_id", "person__first_name"]
+    raw = next(t for t in tables if t["kind"] == "raw")
+    assert raw["columns"] == ["employee_id", "first_name"]
+
+
+def test_file_data_rename_serves_renamed_arrow(client, tmp_path):
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    r = client.get("/api/tenants/retail-department/files/data",
+                   params={"file": "person_details/person_details.csv",
+                           "rename": "employee_id:emp"})
+    assert r.status_code == 200, r.text
+    rows = pa.ipc.open_file(pa.BufferReader(r.content)).read_all().to_pylist()
+    assert rows == [{"emp": "E1", "first_name": "Ann"}]
+
+
+def test_file_data_rename_malformed_is_400(client, tmp_path):
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    for bad in ("employee_id", ":x", "employee_id:", "a:b,a:c",
+                "employee_id:emp,first_name:emp"):
+        r = client.get("/api/tenants/retail-department/files/data",
+                       params={"file": "person_details/person_details.csv",
+                               "rename": bad})
+        assert r.status_code == 400, bad
+        assert "error" in r.json(), bad
+
+
+def test_workspaces_data_rename_and_unknown_column(client, tmp_path):
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    assert client.get(
+        "/api/tenants/retail-department/workspaces/tables").status_code == 200
+    r = client.get("/api/tenants/retail-department/workspaces/data",
+                   params={"table": "employees", "rename": "employee_id:emp"})
+    assert r.status_code == 200, r.text
+    rows = pa.ipc.open_file(pa.BufferReader(r.content)).read_all().to_pylist()
+    assert rows == [{"emp": "E1", "person__first_name": "Ann"}]
+    bad = client.get("/api/tenants/retail-department/workspaces/data",
+                     params={"table": "employees", "rename": "nope:x"})
+    assert bad.status_code == 400
+    assert "error" in bad.json()
