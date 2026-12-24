@@ -39,3 +39,20 @@ fieldset{border:1px solid var(--slate);border-radius:6px;padding:0.75rem 1rem 1r
 legend{padding:0 0.4rem;font-weight:600;color:var(--blue);font-size:0.9rem}
 /* Signed-out shell: the Clerk card floats centered on the Paper wall */
 .auth-shell{min-height:100vh;min-height:100svh;display:flex;align-items:center;justify-content:center;padding:1.5rem}
+
+/* Help page — how data extraction works */
+.help .lead{font-size:1.125rem;color:var(--slate);max-width:46rem}
+.help .stage{margin:2.25rem 0 0}
+.help .stage-kicker{margin:0;font-size:0.75rem;font-weight:600;text-transform:uppercase;letter-spacing:0.18em;color:var(--amber)}
+.help .stage h2{margin:0.25rem 0 0.5rem}
+.help .ep{display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;margin:0.6rem 0}
+.ep-method{display:inline-block;padding:0.1rem 0.55rem;border-radius:4px;font-size:0.75rem;font-weight:700;letter-spacing:0.05em}
+.ep-method.m-get{background:var(--blue);color:#fff}
+.ep-method.m-post{background:var(--patina);color:#fff}
+.help code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.85em;background:var(--chalk);padding:0.08rem 0.35rem;border-radius:3px}
+.help .ep code{background:var(--chalk);font-size:0.9rem}
+.help .note{border-left:3px solid var(--amber);padding:0.15rem 0 0.15rem 1rem;color:var(--slate)}
+.help figure{margin:1.25rem 0}
+.help figure svg{width:100%;height:auto;display:block}
+.help ul{margin:0.5rem 0;padding-left:1.25rem}
+.help li{margin:0.3rem 0}

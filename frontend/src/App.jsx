@@ -7,6 +7,7 @@ import Files from "./pages/Files";
 import Viewer from "./pages/Viewer";
 import Metrics from "./pages/Metrics";
 import Settings from "./pages/Settings";
+import Help from "./pages/Help";
 import { RoleProvider, useRole } from "./roles";
 
 function RequiresAdmin({ children }) {
@@ -48,6 +49,7 @@ function Shell() {
           <span className="product">UKG Extracts Console</span>
         </span>
         <Link to="/">Tenants</Link>
+        <Link to="/help">Help</Link>
         {role === "admin" && <Link to="/settings">Settings</Link>}
         <UserButton afterSignOutUrl="/" />
       </nav>
@@ -72,6 +74,7 @@ function Shell() {
             }
           />
           <Route path="/tenants/:slug" element={<Tenant />} />
+          <Route path="/help" element={<Help />} />
           <Route path="/tenants/:slug/files" element={<Files />} />
           <Route path="/tenants/:slug/files/view" element={<Viewer />} />
           <Route
