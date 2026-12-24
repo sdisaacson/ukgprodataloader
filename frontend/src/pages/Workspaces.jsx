@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiFetch, apiFetchRaw } from "../api";
 import { loadClient } from "../perspective";
@@ -359,6 +359,22 @@ export default function Workspaces() {
   const [join, setJoin] = useState(null); // null | {left, right, type, key, keyRight}
   const workerRef = useRef(null);
   const dataRef = useRef(new Map()); // table key → worker table
+  const rootRef = useRef(null);
+  const [chrome, setChrome] = useState(null); // px above + below the page area
+
+  // the files viewer fills the viewport; this page must too, but it renders
+  // inside Shell's <main> (max-width + padding) — break out horizontally and
+  // measure the nav/main chrome for an exact viewport-below height
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = rootRef.current;
+      if (!el) return;
+      setChrome(el.getBoundingClientRect().top + window.scrollY);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   const viewerRefs = useRef(new Map()); // panel id → viewer element
   const nextId = useRef(1);
 
@@ -528,7 +544,12 @@ export default function Workspaces() {
   };
 
   return (
-    <div style={{ display: "flex", height: "100vh" }}>
+    <div ref={rootRef}
+      style={{ display: "flex", width: "100vw", marginLeft: "calc(50% - 50vw)",
+        // negative margins cancel main's 1.5rem padding the way the files
+        // viewer's absolute inset does — flush to the nav and viewport bottom
+        margin: "-1.5rem calc(50% - 50vw)",
+        height: chrome != null ? `calc(100vh - ${chrome}px)` : "100vh" }}>
       <Sidebar open={sidebarOpen} onToggle={() => setSidebarOpen(!sidebarOpen)}
         slug={slug} joined={joined} raw={raw} onPick={addPanel}
         onNewJoin={() => setJoin({ type: "inner" })}
@@ -560,23 +581,23 @@ export default function Workspaces() {
           )}
           {error && <span className="error">{error}</span>}
         </header>
-        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 1.5rem 1.5rem" }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 1.5rem" }}>
           {tables === null && <p><small>loading…</small></p>}
           {tables !== null && tables.length === 0 && (
-            <p>
+            <p style={{ paddingBottom: "1.5rem" }}>
               <small>No extracts yet — run an extract for this tenant first, then
               come back to build workspaces over the joined tables.</small>
             </p>
           )}
           {tables !== null && tables.length > 0 && panels.length === 0 && (
-            <p>
+            <p style={{ paddingBottom: "1.5rem" }}>
               <small>Pick a table from the sidebar to add a panel — each panel
               is a full perspective view (grid or chart). “pay_events” holds
               one row per employee/pay-date/deduction.</small>
             </p>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr",
-            gridAutoRows: "minmax(420px, 1fr)", gap: "0.75rem" }}>
+            gridAutoRows: "minmax(420px, 1fr)", gap: "0.75rem", height: "100%" }}>
             {panels.map((panel) => (
               <Panel key={panel.id} panel={panel} maximized={panel.max} anyMax={anyMax}
                 ensureTable={ensureTable}

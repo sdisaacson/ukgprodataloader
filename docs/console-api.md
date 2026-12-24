@@ -64,6 +64,10 @@ Last verified against `feat/spa-frontend` 2026-12-20.
 | GET `/api/tenants/{slug}/files/download?batch&name` | — | attachment | `404` |
 | GET `/api/tenants/{slug}/files/view-meta?file` | — | `{"columns":{name:{fg_mode,fg_color}}}` | `404` |
 | GET `/api/tenants/{slug}/files/data?file` | — | Arrow IPC bytes (`application/vnd.apache.arrow.file`) | `404`; `400` unparseable |
+| GET `/api/tenants/{slug}/files/data?table` | — | Arrow IPC bytes for ALL parts of one extract table (multi-part groups from a concat cache) | `404` unknown table; `400` unparseable |
+| GET `/api/tenants/{slug}/files/data?…&rename=old:new,…` | — | same, with columns renamed (workspaces join builder) | `400` bad/unknown/colliding rename |
+| GET `/api/tenants/{slug}/workspaces/tables` | — | `{"tables":[{name,kind:"joined"\|"rawtable",rows,cols,columns,parts?,built_at,stale}]}` — joined + one entry per extract table | `404` |
+| GET `/api/tenants/{slug}/workspaces/data?table&rename` | — | Arrow IPC for `employees`/`pay_events` caches, renamed on request | `404` unknown; `400` unparseable/bad rename |
 | GET `/api/settings` | — | `{extracts_root,concurrency_cap,smtp_*}` | — |
 | POST `/api/settings` | all settings fields | `{"ok":true}` | `422 {"error"}` |
 | POST `/api/tenants/{slug}/settings` | tenant settings + `contact_email` | `{"ok":true}` | `422 {"error"}` |
