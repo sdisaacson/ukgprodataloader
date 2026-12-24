@@ -8,11 +8,16 @@ non-key column with its source table: person__first_name,
 register__check_amount. The key columns stay unprefixed so panels can
 filter every joined table by employee_id.
 
-Caches rebuild when any source CSV is newer than the cache file; with no
-sources there is nothing to build and refresh() lists nothing.
+Caches carry a sidecar meta file (rows, cols, source signature): the
+listing never parses the cache, a rebuild happens when the source-file set
+or any mtime changes, and after delivery (raw CSVs deleted) the cache keeps
+serving. One malformed source or unreadable cache degrades that table's
+listing instead of raising.
 """
 
+import json
 import os
+import time
 from pathlib import Path
 
 import pyarrow as pa
@@ -47,6 +52,7 @@ _PREFIXES = {
     "pay_register": "register",
     "payroll_deductions_history": "deductions",
 }
+
 
 _BUILDERS = {
     "employees": (lambda td: _build_employees(td), EMPLOYEE_SOURCES),
@@ -87,14 +93,34 @@ def _prefix(table: pa.Table, source: str, keys: set[str]) -> pa.Table:
     return table.rename_columns([renames.get(f.name, f.name) for f in table.schema])
 
 
+def _dedupe_first_per_employee(table: pa.Table) -> pa.Table:
+    """Several employee sources ship multiple records per employee_id
+    (education: one row per degree; job_history: one per job event). The
+    employees master promises one row per employee, so keep the first
+    record in file order — full detail stays available in the raw tables."""
+    seen: set[str] = set()
+    keep = []
+    for i, value in enumerate(table.column("employee_id").to_pylist()):
+        if value not in seen:
+            seen.add(value)
+            keep.append(i)
+    return table.take(keep)
+
+
 def _build_employees(tables_dir: Path) -> pa.Table | None:
     tables = []
     for source in EMPLOYEE_SOURCES:
         path = _source_path(tables_dir, source)
-        if path.is_file():
-            tables.append(
-                _prefix(_read_csv(path), _PREFIXES[source], keys={"employee_id"})
-            )
+        if not path.is_file():
+            continue
+        try:
+            raw = _read_csv(path)
+        except (pa.ArrowInvalid, pa.ArrowIOError, OSError):
+            continue  # malformed/partial export: skip, don't poison the join
+        if "employee_id" not in raw.column_names:
+            continue  # parseable but not joinable: same treatment
+        prefixed = _prefix(raw, _PREFIXES[source], keys={"employee_id"})
+        tables.append(_dedupe_first_per_employee(prefixed))
     if not tables:
         return None
     joined = tables[0]
@@ -120,45 +146,118 @@ def _build_pay_events(tables_dir: Path) -> pa.Table | None:
 
 def _write_cache(cache: Path, table: pa.Table) -> None:
     cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_suffix(".arrow.tmp")
+    # unique tmp name: two concurrent refreshes must not truncate each other
+    tmp = cache.with_name(f"{cache.name}.{os.getpid()}.{time.time_ns()}.tmp")
     with pa.ipc.new_file(tmp, table.schema) as writer:
         writer.write_table(table)
     os.replace(tmp, cache)  # atomic: a reader never sees a partial cache
 
 
-def _sources_mtimes(tables_dir: Path, sources) -> float | None:
-    mtimes = [
-        p.stat().st_mtime
-        for p in (_source_path(tables_dir, s) for s in sources)
-        if p.is_file()
-    ]
-    return max(mtimes) if mtimes else None
+def _meta_path(cache: Path) -> Path:
+    return cache.with_suffix(".meta.json")
+
+
+def _write_meta(cache: Path, meta: dict) -> None:
+    tmp = _meta_path(cache).with_name(
+        f"{_meta_path(cache).name}.{os.getpid()}.{time.time_ns()}.tmp")
+    tmp.write_text(json.dumps(meta), encoding="utf-8")
+    os.replace(tmp, _meta_path(cache))
+
+
+def _read_meta(cache: Path) -> dict | None:
+    try:
+        meta = json.loads(_meta_path(cache).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict) or "rows" not in meta or "signature" not in meta:
+        return None
+    return meta
+
+
+def _signature(mtimes: dict[str, int]) -> str:
+    return ",".join(f"{name}:{mtime}" for name, mtime in sorted(mtimes.items()))
+
+
+def _source_mtimes(tables_dir: Path, sources) -> dict[str, int]:
+    mtimes = {}
+    for source in sources:
+        path = _source_path(tables_dir, source)
+        if path.is_file():
+            mtimes[source] = path.stat().st_mtime_ns
+    return mtimes
+
+
+def _refresh_one(extracts_root, slug: str, tables_dir: Path, name: str,
+                 build, sources) -> dict | None:
+    mtimes = _source_mtimes(tables_dir, sources)
+    cache = joined_dir(extracts_root, slug) / f"{name}.arrow"
+
+    def cached_entry(meta: dict, stale: bool) -> dict:
+        return {
+            "name": name,
+            "rows": meta["rows"],
+            "cols": meta["cols"],
+            "built_at": cache.stat().st_mtime,
+            "stale": stale,
+        }
+
+    if not mtimes:
+        # every raw source is gone (delivered): the cache is what remains
+        if not cache.is_file():
+            return None
+        meta = _read_meta(cache)
+        return cached_entry(meta, stale=False) if meta else None
+
+    meta = _read_meta(cache) if cache.is_file() else None
+    if meta is not None and meta["signature"] == _signature(mtimes):
+        return cached_entry(meta, stale=False)  # sources unchanged: reuse
+
+    table = build(tables_dir)
+    if table is None:
+        return cached_entry(meta, stale=True) if meta else None
+    _write_cache(cache, table)
+    meta = {"rows": table.num_rows, "cols": len(table.schema),
+            "signature": _signature(mtimes)}
+    _write_meta(cache, meta)
+    return cached_entry(meta, stale=False)
 
 
 def refresh(extracts_root, slug: str) -> list[dict]:
-    """Build missing/stale caches; return one listing entry per built table."""
+    """Build missing/stale caches; return one listing entry per table whose
+    cache can be served. Never raises: a broken table degrades its own
+    listing and the rest still answer."""
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
     entries = []
     for name in JOINED_NAMES:
         build, sources = _BUILDERS[name]
-        newest = _sources_mtimes(tables_dir, sources)
-        if newest is None:
-            continue  # no sources for this join in this tenant
-        cache = joined_dir(extracts_root, slug) / f"{name}.arrow"
-        if not cache.is_file() or cache.stat().st_mtime < newest:
-            table = build(tables_dir)
-            if table is None:
-                continue
-            _write_cache(cache, table)
-        reader = pa.ipc.open_file(cache)
-        rows = sum(
-            reader.get_batch(i).num_rows for i in range(reader.num_record_batches)
-        )
-        entries.append({
-            "name": name,
-            "rows": rows,
-            "cols": len(reader.schema),
-            "built_at": cache.stat().st_mtime,
-            "stale": False,
-        })
+        try:
+            entry = _refresh_one(extracts_root, slug, tables_dir, name, build, sources)
+        except Exception:  # noqa: BLE001 — a bad table must not 500 the listing
+            entry = None
+        if entry is not None:
+            entries.append(entry)
     return entries
+
+
+def rebuild(extracts_root, slug: str, name: str) -> bool:
+    """Force-build one joined cache; the data endpoint calls this when cached
+    bytes fail validation (a corrupt cache newer than its sources never goes
+    stale on its own)."""
+    if name not in JOINED_NAMES:
+        return False
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    build, sources = _BUILDERS[name]
+    try:
+        table = build(tables_dir)
+    except Exception:  # noqa: BLE001 — a parse failure is the caller's 4xx
+        return False
+    if table is None:
+        return False
+    cache = joined_dir(extracts_root, slug) / f"{name}.arrow"
+    _write_cache(cache, table)
+    _write_meta(cache, {
+        "rows": table.num_rows,
+        "cols": len(table.schema),
+        "signature": _signature(_source_mtimes(tables_dir, sources)),
+    })
+    return True

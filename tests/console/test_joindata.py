@@ -136,3 +136,63 @@ def test_cache_path_allowlist(tmp_path):
     assert joindata.cache_path(root, "acme", "../x") is None
     assert joindata.cache_path(root, "acme", "raw:pay_register") is None
     assert joindata.cache_path(root, "acme", "pay_register") is None
+
+
+def test_multi_row_sources_dedupe_to_one_row_per_employee(tmp_path):
+    """education/job_history hold several records per employee; the employees
+    master promises one row per employee (first record wins)."""
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    _seed(tables_dir, "employee_education", "employee_id,degree",
+          ["E1,BA", "E1,MA", "E2,PHD"])
+    table = joindata._build_employees(tables_dir)
+    assert table.num_rows == 2  # one per employee, not one per degree
+    degrees = {r["employee_id"]: r["education__degree"]
+               for r in table.to_pylist()}
+    assert degrees == {"E1": "BA", "E2": "PHD"}
+
+
+def test_cache_served_after_sources_deleted(tmp_path):
+    """Delivery deletes the raw CSVs; the joined caches must keep serving."""
+    import shutil
+
+    extracts_root = tmp_path / "extracts"
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    assert joindata.refresh(extracts_root, "acme")  # builds employees
+    shutil.rmtree(tables_dir)
+    entries = joindata.refresh(extracts_root, "acme")
+    assert [e["name"] for e in entries] == ["employees"]
+    assert entries[0]["rows"] == 1 and entries[0]["stale"] is False
+
+
+def test_malformed_source_skipped_not_raised(tmp_path):
+    """A source CSV without the join column is skipped; the listing degrades
+    instead of erroring."""
+    extracts_root = tmp_path / "extracts"
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    d = tables_dir / "employee_education"
+    d.mkdir(parents=True)
+    (d / "employee_education.csv").write_text(
+        "garbage,not,a,schema\n1,2,3\n", encoding="utf-8")
+    entries = joindata.refresh(extracts_root, "acme")
+    assert [e["name"] for e in entries] == ["employees"]
+
+
+def test_listing_survives_corrupt_or_unreadable_cache(tmp_path):
+    """Rows/cols come from the build-time sidecar: the listing never parses
+    the cache, so a corrupt or unreadable cache still lists."""
+    extracts_root = tmp_path / "extracts"
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    first = joindata.refresh(extracts_root, "acme")
+    cache = joindata.cache_path(extracts_root, "acme", "employees")
+    cache.write_bytes(b"garbage, not arrow")
+    os.chmod(cache, 0o000)
+    try:
+        again = joindata.refresh(extracts_root, "acme")
+    finally:
+        os.chmod(cache, 0o600)
+    assert again[0]["rows"] == first[0]["rows"]
+    assert again[0]["cols"] == first[0]["cols"]

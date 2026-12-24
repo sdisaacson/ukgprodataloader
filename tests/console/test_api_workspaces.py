@@ -126,3 +126,50 @@ def test_data_unknown_table_is_404(client, tmp_path):
         assert r.status_code == 404, name
         # app.py flattens HTTPException dict details into the body
         assert r.json() == {"error": "unknown table"}, name
+
+
+def test_data_refreshes_stale_cache(client, tmp_path):
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    assert client.get(
+        "/api/tenants/retail-department/workspaces/tables").status_code == 200
+    # a run finished after the page loaded: newer source, direct data call
+    csv = _tables_dir(tmp_path) / "person_details" / "person_details.csv"
+    csv.write_text("employee_id,first_name\nE1,Ann\nE2,Ben\n", encoding="utf-8")
+    r = client.get("/api/tenants/retail-department/workspaces/data?table=employees")
+    assert r.status_code == 200
+    rows = pa.ipc.open_file(pa.BufferReader(r.content)).read_all().to_pylist()
+    assert len(rows) == 2  # served fresh, not the stale one-row cache
+
+
+def test_data_rebuilds_corrupt_cache(client, tmp_path):
+    from console import joindata
+
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann"])
+    assert client.get(
+        "/api/tenants/retail-department/workspaces/tables").status_code == 200
+    cache = joindata.cache_path(
+        tmp_path / "extracts", "retail-department", "employees")
+    cache.write_bytes(b"garbage, not arrow")  # newer than sources: never stale
+    r = client.get("/api/tenants/retail-department/workspaces/data?table=employees")
+    assert r.status_code == 200
+    rows = pa.ipc.open_file(pa.BufferReader(r.content)).read_all().to_pylist()
+    assert rows == [{"employee_id": "E1", "person__first_name": "Ann"}]
+
+
+def test_tables_survives_refresh_failure(client, tmp_path, monkeypatch):
+    from console import joindata
+
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "pay_register", "employee_id,check_amount",
+          ["E1,100"])
+    def _boom(*a, **k):
+        raise OSError("boom")
+    monkeypatch.setattr(joindata, "refresh", _boom)
+    r = client.get("/api/tenants/retail-department/workspaces/tables")
+    assert r.status_code == 200  # raw listing survives a joined-table failure
+    tables = r.json()["tables"]
+    assert [t["kind"] for t in tables] == ["raw"]

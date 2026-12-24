@@ -839,10 +839,11 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
     _tenant_or_404(request, slug)
     extracts_root = _extracts_root(request)
     tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
-    tables = [
-        {**entry, "kind": "joined"}
-        for entry in joindata.refresh(extracts_root, slug)
-    ]
+    try:
+        joined = joindata.refresh(extracts_root, slug)
+    except Exception:  # noqa: BLE001 — the raw listing must survive a join failure
+        joined = []
+    tables = [{**entry, "kind": "joined"} for entry in joined]
     counts = (extractfiles.read_row_counts(tables_dir) or {}).get("files", {})
     for f in extractfiles.discover_files(tables_dir):
         tables.append({
@@ -860,13 +861,29 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
 @api_router.get("/tenants/{slug}/workspaces/data", dependencies=[Depends(roles.guard_tenant)])
 def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(default="")):
     _tenant_or_404(request, slug)
+    extracts_root = _extracts_root(request)
     # cache_path is the allowlist: only employees/pay_events ever become a
     # path, and only inside the tenant's joined cache dir.
-    path = joindata.cache_path(_extracts_root(request), slug, table)
-    if path is None or not path.is_file():
+    path = joindata.cache_path(extracts_root, slug, table)
+    if path is None:
         raise HTTPException(status_code=404, detail={"error": "unknown table"})
+    try:
+        joindata.refresh(extracts_root, slug)  # first build + staleness catch-up
+    except Exception:  # noqa: BLE001 — fall through to whatever is cached
+        pass
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "unknown table"})
+    content = path.read_bytes()
+    try:
+        pa.ipc.open_file(pa.BufferReader(content)).schema  # metadata-only check
+    except Exception:  # noqa: BLE001 — corrupt cache newer than its sources
+        if not joindata.rebuild(extracts_root, slug, table):
+            raise HTTPException(
+                status_code=400, detail={"error": f"cannot parse {table}"}
+            ) from None
+        content = path.read_bytes()
     return Response(
-        content=path.read_bytes(),
+        content=content,
         media_type="application/vnd.apache.arrow.file",
     )
 
