@@ -21,12 +21,14 @@ from ukg_extract_pipeline_dashboard import UKG_DATE_FMT, _in_range, _map_concurr
 
 DEFAULT_PER_PAGE: int = 1000
 
-# the four per-employee stages (pipeline stage order); each reports a minimum
+# the per-employee stages (pipeline stage order); each reports a minimum
 EMPLOYEE_FILE_STAGES = (
     "employee_employment_details",
     "employee_job_history_details",
     "employee_compensation_details",
     "person_details",
+    "employee_demographic_details",
+    "employee_education",
 )
 
 

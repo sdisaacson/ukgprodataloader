@@ -142,7 +142,8 @@ export default function Help() {
       <Stage kicker="Stage 4" title="Employee details — one GET per employeeId">
         <p>
           For every distinct <code>employeeId</code> cached in Stage 3, the
-          pipeline calls four detail endpoints:
+          pipeline calls six detail endpoints — all with the same{" "}
+          <code>employeeId</code> query parameter:
         </p>
         <table>
           <thead>
@@ -155,7 +156,7 @@ export default function Help() {
           <tbody>
             <tr>
               <td><code>personnel/v1/employee-employment-details</code></td>
-              <td><code>employeeID</code></td>
+              <td><code>employeeId</code></td>
               <td>
                 status, <code>original_hire_date</code>,{" "}
                 <code>last_hire_date</code>, <code>date_in_job</code>,{" "}
@@ -177,15 +178,18 @@ export default function Help() {
               <td><code>employeeId</code></td>
               <td>name and personal details</td>
             </tr>
+            <tr>
+              <td><code>personnel/v1/employee-demographic-details</code></td>
+              <td><code>employeeId</code></td>
+              <td>demographic profile</td>
+            </tr>
+            <tr>
+              <td><code>personnel/v1/employee-education</code></td>
+              <td><code>employeeId</code></td>
+              <td>education history</td>
+            </tr>
           </tbody>
         </table>
-        <p className="note">
-          Look closely at the parameter casing: employment details takes{" "}
-          <code>employeeID</code> (capital D) while the other three take{" "}
-          <code>employeeId</code>. That inconsistency is UKG&rsquo;s, not ours
-          — the code preserves it on purpose, because the wrong casing returns
-          nothing.
-        </p>
         <p className="note">
           If the window contains no pay dates at all, no{" "}
           <code>employeeId</code>s were cached and these stages write empty
@@ -223,7 +227,7 @@ export default function Help() {
             <tr>
               <td><code>employeeId</code> (register rows)</td>
               <td>employee ids</td>
-              <td>four detail GETs (Stage 4)</td>
+              <td>six detail GETs (Stage 4)</td>
             </tr>
           </tbody>
         </table>

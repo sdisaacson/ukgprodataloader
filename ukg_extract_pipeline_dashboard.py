@@ -10,6 +10,8 @@ Runs stages strictly in dependency order (per extract spec):
 7. employee_job_history_details one GET per employee ID
 8. employee_compensation_details one GET per employee ID
 9. person_details               one GET per employee ID
+10. employee_demographic_details one GET per employee ID
+11. employee_education           one GET per employee ID
 
 Files land under {bucket_url}/ukg_extracts/ (see .dlt/config.toml); company_pay_statements writes one file per API page.
 Credentials come from .dlt/secrets.toml via dlt.secrets (UKG_* keys) — never
@@ -740,8 +742,8 @@ def _per_employee(path: str, id_param: str):
     },
 )
 def employee_employment_details() -> Iterator[dict]:
-    """Employment details per employee (employeeID param casing)."""
-    yield from _per_employee("personnel/v1/employee-employment-details", "employeeID")
+    """Employment details per employee (employeeId param)."""
+    yield from _per_employee("personnel/v1/employee-employment-details", "employeeId")
 
 
 @dlt.resource(name="employee_job_history_details", write_disposition="replace")
@@ -780,6 +782,18 @@ def employee_compensation_details() -> Iterator[dict]:
 def person_details() -> Iterator[dict]:
     """Person details per employee (employeeId param casing)."""
     yield from _per_employee("personnel/v1/person-details", "employeeId")
+
+
+@dlt.resource(name="employee_demographic_details", write_disposition="replace")
+def employee_demographic_details() -> Iterator[dict]:
+    """Demographic details per employee (employeeId param)."""
+    yield from _per_employee("personnel/v1/employee-demographic-details", "employeeId")
+
+
+@dlt.resource(name="employee_education", write_disposition="replace")
+def employee_education() -> Iterator[dict]:
+    """Education history per employee (employeeId param)."""
+    yield from _per_employee("personnel/v1/employee-education", "employeeId")
 
 
 # ---------------------------------------------------------------------------
@@ -856,6 +870,8 @@ STAGES: Sequence[tuple] = (
     ("employee_job_history_details", "csv"),
     ("employee_compensation_details", "csv"),
     ("person_details", "csv"),
+    ("employee_demographic_details", "csv"),
+    ("employee_education", "csv"),
 )
 
 STAGE_FUNCS = {
@@ -867,6 +883,8 @@ STAGE_FUNCS = {
     "employee_job_history_details": employee_job_history_details,
     "employee_compensation_details": employee_compensation_details,
     "person_details": person_details,
+    "employee_demographic_details": employee_demographic_details,
+    "employee_education": employee_education,
 }
 
 

@@ -170,7 +170,8 @@ def test_build_report_counts_everything():
     assert report["payroll_deductions"] == {"rows": 1000 + 37 + 88}  # d1: full page 1 + 37 on last; d2: 88
     assert report["employee_files"] == {"minimum_rows": 3, "files": [
         "employee_employment_details", "employee_job_history_details",
-        "employee_compensation_details", "person_details"]}
+        "employee_compensation_details", "person_details",
+        "employee_demographic_details", "employee_education"]}
     assert report["start"] == "2026-11-19T00:00:00.000Z"
     assert report["end"] == "2026-12-19T23:59:59.000Z"
     assert report["generated_at"]
