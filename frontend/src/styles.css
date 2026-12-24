@@ -58,3 +58,9 @@ legend{padding:0 0.4rem;font-weight:600;color:var(--blue);font-size:0.9rem}
 .help li{margin:0.3rem 0}
 .help figure img{width:100%;height:auto;display:block;border-radius:6px}
 .help h3{font-size:1rem;font-weight:600;margin:1.5rem 0 0.5rem}
+
+/* Runs page */
+.runs .bar{height:8px;background:var(--chalk);border-radius:4px;overflow:hidden}
+.runs .bar span{display:block;height:100%;background:var(--patina);transition:width 0.6s}
+.runs .bar span:not([style]),.runs .bar span.indeterminate{width:30%;background:var(--blue);animation:runs-slide 1.2s linear infinite}
+@keyframes runs-slide{from{margin-left:-30%}to{margin-left:100%}}
