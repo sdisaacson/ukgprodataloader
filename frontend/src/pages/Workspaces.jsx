@@ -11,12 +11,40 @@ import { loadClient } from "../perspective";
 
 function loadSaved(slug) {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(`workspaces:${slug}`));
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    return sanitizeSaved(JSON.parse(window.localStorage.getItem(`workspaces:${slug}`)));
   } catch {
     // unparsable or inaccessible storage: an empty list, never a whitescreen
   }
   return {};
+}
+
+// Only workspaces whose every panel carries a real table descriptor come
+// back: wrong-shaped entries ({"x":null}, panels: "bad", table: null) are
+// dropped, not rendered and never crash the page.
+function sanitizeSaved(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const clean = {};
+  for (const [name, ws] of Object.entries(parsed)) {
+    if (!ws || typeof ws !== "object" || Array.isArray(ws)) continue;
+    const panels = Array.isArray(ws.panels)
+      ? ws.panels.filter((p) => p && typeof p === "object"
+        && p.table && typeof p.table === "object"
+        && typeof p.table.name === "string"
+        && (p.table.kind === "joined"
+          || (p.table.kind === "raw" && typeof p.table.rel === "string")))
+      : [];
+    clean[name] = {
+      panels: panels.map((p) => ({
+        table: p.table,
+        wide: !!p.wide,
+        config: p.config ?? null,
+      })),
+    };
+    // the UI cannot create an empty workspace; zero valid panels means the
+    // entry was corrupt ({"panels":"nope"}, [null]) — drop it entirely
+    if (!clean[name].panels.length) delete clean[name];
+  }
+  return clean;
 }
 
 function persistSaved(slug, next) {
@@ -118,16 +146,28 @@ export default function Workspaces() {
 
   const ensureTable = useCallback(async (table) => {
     const key = tableKey(table);
-    if (dataRef.current.has(key)) return dataRef.current.get(key);
-    const url = table.kind === "joined"
-      ? `/api/tenants/${slug}/workspaces/data?table=${encodeURIComponent(table.name)}`
-      : `/api/tenants/${slug}/files/data?file=${encodeURIComponent(table.rel)}`;
-    const response = await apiFetchRaw(url);
-    if (!response.ok) throw new Error(`failed to load ${table.name} (${response.status})`);
-    const buffer = await response.arrayBuffer();
-    const t = await workerRef.current.table(buffer, { name: key });
-    dataRef.current.set(key, t);
-    return t;
+    const existing = dataRef.current.get(key);
+    if (existing) return existing; // resolved table or in-flight promise —
+    // two panels on one table (a loaded workspace mounts both at once) must
+    // share one worker.table() call, or Perspective rejects the duplicate
+    const promise = (async () => {
+      const url = table.kind === "joined"
+        ? `/api/tenants/${slug}/workspaces/data?table=${encodeURIComponent(table.name)}`
+        : `/api/tenants/${slug}/files/data?file=${encodeURIComponent(table.rel)}`;
+      const response = await apiFetchRaw(url);
+      if (!response.ok) throw new Error(`failed to load ${table.name} (${response.status})`);
+      const buffer = await response.arrayBuffer();
+      return workerRef.current.table(buffer, { name: key });
+    })();
+    dataRef.current.set(key, promise);
+    try {
+      const created = await promise;
+      dataRef.current.set(key, created);
+      return created;
+    } catch (e) {
+      dataRef.current.delete(key); // a failed load may be retried
+      throw e;
+    }
   }, [slug]);
 
   const addPanel = (event) => {
@@ -150,10 +190,12 @@ export default function Workspaces() {
     const entries = [];
     for (const panel of panels) {
       const viewer = viewerRefs.current.get(panel.id);
+      // a viewer still initializing throws on save() — treat it as not
+      // ready so the save is refused, never half-written
       entries.push({
         table: panel.table,
         wide: panel.wide,
-        config: viewer ? await viewer.save() : null,
+        config: viewer ? await viewer.save().catch(() => null) : null,
       });
     }
     if (entries.some((e) => !e.config)) {
