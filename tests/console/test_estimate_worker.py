@@ -288,3 +288,25 @@ def test_api_requests_exact_under_concurrency():
     # + 1 register + 1 deduction GET + 1 deduction walk page
     assert report["api_requests"] == 6
     assert report["pay_statements"]["rows_total"] == 200
+
+
+def test_main_stamps_report_with_window(tmp_path, monkeypatch):
+    """estimate.json records the window the estimate assumed, so a run can
+    tell whether the totals apply to its own Start/Stop dates."""
+    monkeypatch.chdir(tmp_path)
+    import json
+
+    import console.estimate_worker as worker
+    import ukg_extract_pipeline_dashboard as dash
+    from dlt.common.pendulum import pendulum
+
+    monkeypatch.setattr(dash, "_range",
+                        lambda: (pendulum(2026, 12, 1), pendulum(2026, 12, 15)))
+    monkeypatch.setattr(dash, "_client", lambda: None)
+    monkeypatch.setattr(worker, "CountingClient", lambda client: client)
+    monkeypatch.setattr(worker, "build_report",
+                        lambda client, start, end: {"api_requests": 0})
+    assert worker.main() == 0
+    report = json.loads((tmp_path / "estimate.json").read_text())
+    assert report["start_date"] == "2026-12-01"
+    assert report["end_date"] == "2026-12-15"

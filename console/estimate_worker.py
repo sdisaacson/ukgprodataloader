@@ -320,6 +320,10 @@ def main() -> int:
 
     start, end = _range()
     report = build_report(CountingClient(_client()), start, end)
+    # stamp the window so a later run can tell whether these totals apply to
+    # its own Start/Stop dates (percent bars only trust a window match)
+    report["start_date"] = start.date().isoformat()
+    report["end_date"] = end.date().isoformat()
     _write_report(Path("estimate.json"), report)
     print(f"estimate done: {report['api_requests']} api requests -> estimate.json", flush=True)
     return 0
