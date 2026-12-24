@@ -49,15 +49,22 @@ def test_partner_id_header_sent(monkeypatch):
     assert _client().headers["partner-id"] == "track-123"
 
 
-def test_partner_id_header_absent_when_unset(monkeypatch):
-    """Missing PARTNER_ID must not break requests (tracking-only header)."""
+def test_partner_id_header_required(monkeypatch):
+    """Every request must carry partner-id: a missing PARTNER_ID is a config
+    error that stops the run, never a silent header-less request."""
     import ukg_extract_pipeline_dashboard as m
 
-    real = m._secret_or_none
-    monkeypatch.setattr(
-        m, "_secret_or_none", lambda key: None if key == "PARTNER_ID" else real(key)
-    )
-    assert "partner-id" not in _client().headers
+    class _NoPartner:
+        def __getitem__(self, key):
+            if key == "PARTNER_ID":
+                raise KeyError(key)
+            return {"UKG_BASE_URL": "https://tenant.example.ultipro.com",
+                    "UKG_API_KEY": "k", "UKG_CLIENT_ID": "c",
+                    "UKG_USERNAME": "u", "UKG_PASSWORD": "p"}[key]
+
+    monkeypatch.setattr(m.dlt, "secrets", _NoPartner())
+    with pytest.raises(RuntimeError, match="PARTNER_ID"):
+        m._client()
 
 
 def test_console_config_targets_canonical_pipeline():

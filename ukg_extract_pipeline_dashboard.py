@@ -24,7 +24,8 @@ API contract (validated against the live tenant):
   per_Page = size, pagesCount inert
 - paygroup_payperiods paginates via the Link response header (rel="next")
 - Auth: Authorization: Basic (service account) + us-customer-api-key and
-  us-client-id tenant headers
+  us-client-id tenant headers; partner-id on every request (global
+  PARTNER_ID secret, required — a run fails fast without it)
 - company_pay_statements response: top-level json array; `payidentifier`
   is unique
 
@@ -250,10 +251,16 @@ def _client() -> RESTClient:
         "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
         "Accept": "application/json",
     }
-    partner_id = _secret_or_none("PARTNER_ID")
-    if partner_id:
-        # internal request tracking only; optional, never affects behavior
-        headers["partner-id"] = partner_id
+    # every request carries partner-id: one global value, tenant-independent;
+    # a missing value is a loud config error, never a header-less request
+    try:
+        partner_id = dlt.secrets["PARTNER_ID"]
+    except Exception as exc:
+        raise RuntimeError(
+            "PARTNER_ID is not configured; every request must carry the "
+            "partner-id header. Set it once in the shared dlt secrets."
+        ) from exc
+    headers["partner-id"] = partner_id
     client = RESTClient(
         base_url=base_url,
         headers=headers,
