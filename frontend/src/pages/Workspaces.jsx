@@ -409,9 +409,12 @@ export default function Workspaces() {
     const value = event.target.value || undefined;
     setJoin((j) => {
       const next = { ...j, [field]: value };
-      // a key chosen before a table changed may not exist in the new pair
-      if (field !== "key") next.key = undefined;
-      if (field !== "keyRight") next.keyRight = undefined;
+      // a key chosen before a table changed may not exist in the new pair —
+      // but changing the join type must keep the chosen key
+      if (field === "left" || field === "right") {
+        next.key = undefined;
+        next.keyRight = undefined;
+      }
       return next;
     });
   };
