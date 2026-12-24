@@ -31,7 +31,7 @@ function tableKey(table) {
   return table.kind === "joined" ? table.name : `raw:${table.rel}`;
 }
 
-function Panel({ slug, panel, ensureTable, onRemove, onToggle }) {
+function Panel({ slug, panel, ensureTable, registerViewer, onRemove, onToggle }) {
   const ref = useRef(null);
   const [error, setError] = useState("");
   const label = panel.table.kind === "joined" ? panel.table.name : panel.table.rel;
@@ -72,7 +72,15 @@ function Panel({ slug, panel, ensureTable, onRemove, onToggle }) {
       </div>
       {error && <p className="error">{error}</p>}
       <div style={{ position: "relative", height: 420 }}>
-        <perspective-viewer ref={ref} style={{ position: "absolute", inset: 0 }} />
+        <perspective-viewer
+          ref={(el) => {
+            ref.current = el;
+            // the save flow reads viewer configs through this registry —
+            // without it every saved workspace would carry null configs
+            if (el) registerViewer(panel.id, el);
+            else registerViewer(panel.id, null);
+          }}
+          style={{ position: "absolute", inset: 0 }} />
       </div>
     </div>
   );
@@ -147,6 +155,12 @@ export default function Workspaces() {
         wide: panel.wide,
         config: viewer ? await viewer.save() : null,
       });
+    }
+    if (entries.some((e) => !e.config)) {
+      // a panel whose viewer never mounted would save a layout that loses
+      // its view config — refuse rather than write a lossy workspace
+      window.alert("A panel is still loading — try saving again in a moment.");
+      return;
     }
     const next = { ...saved, [name]: { panels: entries } };
     setSaved(next);
@@ -245,6 +259,10 @@ export default function Workspaces() {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
           {panels.map((panel) => (
             <Panel key={panel.id} slug={slug} panel={panel} ensureTable={ensureTable}
+              registerViewer={(id, el) => {
+                if (el) viewerRefs.current.set(id, el);
+                else viewerRefs.current.delete(id);
+              }}
               onRemove={() => setPanels((current) => current.filter((p) => p.id !== panel.id))}
               onToggle={() => setPanels((current) => current.map((p) => (
                 p.id === panel.id ? { ...p, wide: !p.wide } : p
