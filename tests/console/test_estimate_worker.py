@@ -239,7 +239,8 @@ def test_main_writes_report_atomically(tmp_path, monkeypatch):
     assert estimate_worker.main() == 0
 
     report = json.loads((tmp_path / "estimate.json").read_text())
-    assert report == {"api_requests": 5, "marker": True}
+    assert report == {"api_requests": 5, "marker": True,
+                      "start_date": "2026-11-19", "end_date": "2026-12-19"}
     assert not list(tmp_path.glob("estimate.json.tmp"))
 
 
@@ -301,7 +302,8 @@ def test_main_stamps_report_with_window(tmp_path, monkeypatch):
     from dlt.common.pendulum import pendulum
 
     monkeypatch.setattr(dash, "_range",
-                        lambda: (pendulum(2026, 12, 1), pendulum(2026, 12, 15)))
+                        lambda: (pendulum.parse("2026-12-01T00:00:00.000Z"),
+                                 pendulum.parse("2026-12-15T23:59:59.000Z")))
     monkeypatch.setattr(dash, "_client", lambda: None)
     monkeypatch.setattr(worker, "CountingClient", lambda client: client)
     monkeypatch.setattr(worker, "build_report",
