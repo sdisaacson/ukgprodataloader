@@ -7,6 +7,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from console import registry
+from console import runner as runner_mod
 from console.runner import RunError, cancel_run, log_tail, read_status, start_run
 
 STUB = Path(__file__).parent / "stub_pipeline.py"   # helper defined in this file
@@ -31,6 +32,25 @@ def wait_for_state(tenant_dir, state, timeout=15):
             return
         time.sleep(0.25)
     pytest.fail(f"state {state!r} not reached; last={read_status(tenant_dir)!r}")
+
+def wait_for(condition, what, timeout=15):
+    """Poll for a side effect that lands AFTER the state the caller waited
+    on — asserting it instantly races the watcher thread."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.05)
+    pytest.fail(f"{what} not met within {timeout}s")
+
+def wait_watcher_done(tmp_tenant):
+    """A test must not return while its watcher thread is still finalizing:
+    the watcher's post-status tail (archive, estimate backfill, RUNS pop)
+    fires after the state the test waited on, and a leaked watcher records
+    its backfill into whichever test's monkeypatched recorder is installed
+    next — poisoning that test's assertions."""
+    wait_for(lambda: tmp_tenant.name not in runner_mod.RUNS,
+             "watcher finalized")
 
 def kill_run(tenant_dir):
     """Kill the run's process group and wait until the watcher finalizes."""
@@ -127,6 +147,7 @@ def test_run_status_keeps_dates_after_cancel(tmp_tenant, monkeypatch):
     start(tmp_tenant, start_date="2025-11-07", end_date="2025-12-07")
     cancel_run(tenants_root=tmp_tenant.parent, slug=tmp_tenant.name)
     wait_for_state(tmp_tenant, "cancelled")
+    wait_watcher_done(tmp_tenant)
     st = read_status(tmp_tenant)
     assert st.start_date == "2025-11-07" and st.end_date == "2025-12-07"
 
@@ -139,8 +160,18 @@ def test_done_run_backfills_estimate_for_window(tmp_tenant, monkeypatch, estimat
     monkeypatch.setenv("STUB_SLEEP", "0.2")
     start(tmp_tenant, start_date="2025-11-07", end_date="2025-12-07")
     wait_for_state(tmp_tenant, "done")
-    assert len(estimate_backfill_recorder) == 1
-    call = estimate_backfill_recorder[0]
+    # the watcher records the backfill after flipping state to done; poll
+    # for OUR OWN call (a leaked watcher from another test can record into
+    # this list first) instead of racing it or trusting recorder[0]
+    def own_call():
+        mine = [c for c in estimate_backfill_recorder
+                if c["slug"] == tmp_tenant.name
+                and c["tenants_root"] == tmp_tenant.parent]
+        return mine[0] if mine else None
+
+    wait_for(lambda: own_call() is not None,
+             "estimate backfill recorded for this tenant")
+    call = own_call()
     assert call["slug"] == tmp_tenant.name
     assert call["tenants_root"] == tmp_tenant.parent
     assert call["start_date"] == "2025-11-07" and call["end_date"] == "2025-12-07"
