@@ -5,6 +5,7 @@ import NewTenant from "./pages/NewTenant";
 import Tenant from "./pages/Tenant";
 import Files from "./pages/Files";
 import Viewer from "./pages/Viewer";
+import Workspaces from "./pages/Workspaces";
 import Metrics from "./pages/Metrics";
 import Settings from "./pages/Settings";
 import Help from "./pages/Help";
@@ -77,6 +78,7 @@ function Shell() {
           <Route path="/help" element={<Help />} />
           <Route path="/tenants/:slug/files" element={<Files />} />
           <Route path="/tenants/:slug/files/view" element={<Viewer />} />
+          <Route path="/tenants/:slug/workspaces" element={<Workspaces />} />
           <Route
             path="*"
             element={
