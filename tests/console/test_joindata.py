@@ -254,3 +254,63 @@ def test_delivered_tenant_v1_sidecar_migrates_from_cache_alone(tmp_path):
     # upgrade, or a delivered tenant silently loses its joined tables
     assert [e["name"] for e in entries] == ["employees"]
     assert entries[0]["columns"] == ["employee_id", "person__first_name"]
+
+
+def test_rebuild_writes_v2_sidecar_with_columns(tmp_path):
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    cache = joindata.cache_path(extracts_root, "acme", "employees")
+    cache.write_bytes(b"garbage")  # triggers the endpoint's rebuild path
+    assert joindata.rebuild(extracts_root, "acme", "employees")
+    import json
+    meta = json.loads(
+        joindata._meta_path(cache).read_text(encoding="utf-8"))
+    # a v1 sidecar here would force a full-cache read + second rebuild on
+    # the next listing (review finding)
+    assert meta["v"] == 2
+    assert meta["columns"]
+
+
+def test_delivered_readonly_dir_still_lists_tables(tmp_path):
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    # strip the v2 sidecar: delivered tenant with a v1-era cache whose dir
+    # is read-only (disk full, bind-mount ro) must still serve its tables
+    import json as _json
+    meta_path = joindata._meta_path(cache := joindata.cache_path(extracts_root, "acme", "employees"))
+    old = _json.loads(meta_path.read_text(encoding="utf-8"))
+    meta_path.write_text(_json.dumps(
+        {k: old[k] for k in ("rows", "cols", "signature")}), encoding="utf-8")
+    import shutil
+    shutil.rmtree(tables_dir)
+    joined_dir = joindata.joined_dir(extracts_root, "acme")
+    joined_dir.chmod(0o555)
+    try:
+        entries = joindata.refresh(extracts_root, "acme")
+        assert [e["name"] for e in entries] == ["employees"]
+    finally:
+        joined_dir.chmod(0o755)
+
+
+def test_delivered_corrupt_cache_with_v1_sidecar_still_lists(tmp_path):
+    import json as _json
+    import shutil
+
+    tables_dir = _tables_dir(tmp_path)
+    _seed_people(tables_dir)
+    extracts_root = tmp_path / "extracts"
+    joindata.refresh(extracts_root, "acme")
+    meta_path = joindata._meta_path(joindata.cache_path(extracts_root, "acme", "employees"))
+    old = _json.loads(meta_path.read_text(encoding="utf-8"))
+    meta_path.write_text(_json.dumps(
+        {k: old[k] for k in ("rows", "cols", "signature")}), encoding="utf-8")
+    shutil.rmtree(tables_dir)
+    # cache unreadable: v1 listed such a table from sidecar metadata alone
+    (extracts_root / "acme" / "joined" / "employees.arrow").write_bytes(b"junk")
+    entries = joindata.refresh(extracts_root, "acme")
+    assert [e["name"] for e in entries] == ["employees"]
+    assert entries[0]["columns"] == []  # no cache to read names from

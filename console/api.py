@@ -782,11 +782,7 @@ def _serve_raw_concat(extracts_root, slug: str, tables_dir, table: str,
             ) from None
         content = cache.read_bytes()
     if renames:
-        obj = _apply_rename(pa.ipc.open_file(pa.BufferReader(content)).read_all(), renames)
-        sink = pa.BufferOutputStream()
-        with pa.ipc.new_file(sink, obj.schema) as writer:
-            writer.write_table(obj)
-        content = sink.getvalue().to_pybytes()
+        content = _renamed_ipc(content, renames)
     return Response(content=content, media_type="application/vnd.apache.arrow.file")
 
 
@@ -877,6 +873,26 @@ def _apply_rename(table: pa.Table, renames: dict[str, str]) -> pa.Table:
     return table.rename_columns(names)
 
 
+def _renamed_ipc(content: bytes, renames: dict[str, str]) -> bytes:
+    """Rename columns while streaming record batches through — read_all()
+    materialized the 251k-row pay cache at ~1.28 GB peak (review finding);
+    batch-at-a-time keeps the peak at one batch. Same 400s as _apply_rename."""
+    reader = pa.ipc.open_file(pa.BufferReader(content))
+    missing = [old for old in renames if old not in reader.schema.names]
+    if missing:
+        raise HTTPException(
+            status_code=400, detail={"error": f"unknown column: {missing[0]}"})
+    names = [renames.get(f.name, f.name) for f in reader.schema]
+    if len(set(names)) != len(names):
+        raise HTTPException(
+            status_code=400, detail={"error": "rename collides with existing column"})
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, pa.schema([pa.field(names[i], f.type) for i, f in enumerate(reader.schema)])) as writer:
+        for i in range(reader.num_record_batches):
+            writer.write_batch(reader.get_batch(i).rename_columns(names))
+    return sink.getvalue().to_pybytes()
+
+
 def _csv_columns(path: Path) -> list[str]:
     """Header field names, parsed from the first line only — the listing
     endpoint must not parse 200k-row CSVs just to count columns."""
@@ -911,8 +927,13 @@ def tenant_workspaces_tables_api(request: Request, slug: str):
     for name, files in sorted(groups.items()):
         rels = [f["rel"] for f in files]
         rows = sum(counts.get(rel) or 0 for rel in rels) or None
-        cols = max((len(_csv_columns(tables_dir / rel)) for rel in rels), default=0)
-        columns = _csv_columns(tables_dir / rels[0]) if len(files) == 1 else []
+        # jsonl has no header line: parsing its first line as csv yields
+        # garbage names — only csv parts contribute cols/columns until the
+        # concat cache provides the real ones
+        csv_rels = [rel for rel in rels if rel.endswith(".csv")]
+        cols = max((len(_csv_columns(tables_dir / rel)) for rel in csv_rels), default=None)
+        columns = (_csv_columns(tables_dir / rels[0])
+                   if len(files) == 1 and csv_rels else [])
         if len(files) > 1:
             # multi-part groups: exact columns only once the concat is built
             cache = joindata.raw_cache_path(extracts_root, slug, name)
@@ -962,11 +983,7 @@ def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(d
         content = path.read_bytes()
         reader = pa.ipc.open_file(pa.BufferReader(content))
     if renames:
-        table_obj = _apply_rename(reader.read_all(), renames)
-        sink = pa.BufferOutputStream()
-        with pa.ipc.new_file(sink, table_obj.schema) as writer:
-            writer.write_table(table_obj)
-        content = sink.getvalue().to_pybytes()
+        content = _renamed_ipc(content, renames)
     return Response(
         content=content,
         media_type="application/vnd.apache.arrow.file",

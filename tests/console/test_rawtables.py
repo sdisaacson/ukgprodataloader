@@ -152,3 +152,19 @@ def test_data_table_rename_applies_to_concat(client, tmp_path):
     assert r.status_code == 200, r.text
     rows = pa.ipc.open_file(pa.BufferReader(r.content)).read_all().to_pylist()
     assert {row["emp"] for row in rows} == {"E1", "E2"}
+
+
+def test_jsonl_groups_list_no_garbage_columns(client, tmp_path):
+    _setup(client, tmp_path)
+    d = _tables_dir(tmp_path) / "company_pay_statements"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "company_pay_statements.p0001.jsonl").write_text(
+        '{"employee_id": "E1", "earnings": {"regular": 10}}\n', encoding="utf-8")
+    extractfiles.write_row_counts(_tables_dir(tmp_path))
+    r = client.get("/api/tenants/retail-department/workspaces/tables")
+    raw = {t["name"]: t for t in r.json()["tables"] if t["kind"] == "rawtable"}
+    pay = raw["company_pay_statements"]
+    # a jsonl first line parsed as csv yields garbage names — the join
+    # builder must see nothing until the concat cache provides real columns
+    assert pay["columns"] == []
+    assert pay["cols"] is None

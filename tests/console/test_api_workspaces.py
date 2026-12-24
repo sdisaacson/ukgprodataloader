@@ -227,3 +227,31 @@ def test_workspaces_data_rename_and_unknown_column(client, tmp_path):
                      params={"table": "employees", "rename": "nope:x"})
     assert bad.status_code == 400
     assert "error" in bad.json()
+
+
+def test_workspaces_data_rename_preserves_batches(client, tmp_path):
+    # streaming rename walks record batches one at a time (a full
+    # read_all() of the real pay cache peaked ~1.28 GB); batch count in the
+    # response is the observable that pins that path
+    import pyarrow.ipc  # noqa: F401 — binds pa.ipc
+    from console import joindata
+
+    _setup(client, tmp_path)
+    _seed(_tables_dir(tmp_path), "person_details", "employee_id,first_name",
+          ["E1,Ann", "E2,Ben", "E3,Cyd"])
+    assert client.get(
+        "/api/tenants/retail-department/workspaces/tables").status_code == 200
+    cache = joindata.cache_path(
+        tmp_path / "extracts", "retail-department", "employees")
+    table = pa.ipc.open_file(pa.BufferReader(cache.read_bytes())).read_all()
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, table.schema) as writer:
+        for batch in table.to_batches(max_chunksize=1):
+            writer.write_batch(batch)
+    cache.write_bytes(sink.getvalue().to_pybytes())
+    r = client.get("/api/tenants/retail-department/workspaces/data",
+                   params={"table": "employees", "rename": "employee_id:emp"})
+    assert r.status_code == 200, r.text
+    reader = pa.ipc.open_file(pa.BufferReader(r.content))
+    assert reader.num_record_batches == 3
+    assert [row["emp"] for row in reader.read_all().to_pylist()] == ["E1", "E2", "E3"]

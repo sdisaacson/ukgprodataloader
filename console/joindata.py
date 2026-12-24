@@ -181,11 +181,13 @@ def _read_meta(cache: Path) -> dict | None:
 
 def _migrate_v1_meta(cache: Path) -> dict | None:
     """One-time upgrade of a v1 sidecar (no version field): re-read the cache
-    to recover rows and column names. Delivered tenants have no sources left,
-    so this full read is the only way they keep serving with columns."""
+    to recover rows and column names. Only reached for delivered tenants (no
+    sources left) — with sources present a rebuild is cheaper than this full
+    read. The sidecar write is best-effort: a read-only joined dir must not
+    unlist the table."""
     try:
         table = pa.ipc.open_file(pa.BufferReader(cache.read_bytes())).read_all()
-    except Exception:  # noqa: BLE001 — unreadable cache falls through to rebuild
+    except Exception:  # noqa: BLE001 — unreadable cache falls to the legacy entry
         return None
     meta = {
         "v": META_VERSION,
@@ -194,8 +196,24 @@ def _migrate_v1_meta(cache: Path) -> dict | None:
         "columns": list(table.column_names),
         "signature": "",  # unknown: sources-present tenants rebuild once
     }
-    _write_meta(cache, meta)
+    try:
+        _write_meta(cache, meta)
+    except OSError:
+        pass
     return meta
+
+
+def _legacy_meta(cache: Path) -> dict | None:
+    """Serve from a v1 sidecar's own metadata when the cache cannot be read
+    (corrupt bytes on a delivered tenant): v1 listed such tables — keep
+    listing them, just without column names."""
+    try:
+        meta = json.loads(_meta_path(cache).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict) or "rows" not in meta or "cols" not in meta:
+        return None
+    return {"rows": meta["rows"], "cols": meta["cols"], "columns": []}
 
 
 def _signature(mtimes: dict[str, int]) -> str:
@@ -227,10 +245,14 @@ def _refresh_one(extracts_root, slug: str, tables_dir: Path, name: str,
         }
 
     meta = _read_meta(cache) if cache.is_file() else None
-    if cache.is_file() and meta is None:
-        meta = _migrate_v1_meta(cache)
     if not mtimes:
-        # every raw source is gone (delivered): the cache is what remains
+        # every raw source is gone (delivered): the cache is what remains.
+        # Migrate a v1 sidecar only here — with sources present a rebuild
+        # beats reading the whole cache just to learn its column names.
+        if not cache.is_file():
+            return None
+        if meta is None:
+            meta = _migrate_v1_meta(cache) or _legacy_meta(cache)
         return cached_entry(meta, stale=False) if meta else None
     if meta is not None and meta["signature"] == _signature(mtimes):
         return cached_entry(meta, stale=False)  # sources unchanged: reuse
@@ -279,9 +301,13 @@ def rebuild(extracts_root, slug: str, name: str) -> bool:
         return False
     cache = joined_dir(extracts_root, slug) / f"{name}.arrow"
     _write_cache(cache, table)
+    # v2 sidecar: a v1-shaped one here would force a full-cache read plus a
+    # second full rebuild on the next listing (review finding)
     _write_meta(cache, {
+        "v": META_VERSION,
         "rows": table.num_rows,
         "cols": len(table.schema),
+        "columns": list(table.column_names),
         "signature": _signature(_source_mtimes(tables_dir, sources)),
     })
     return True
