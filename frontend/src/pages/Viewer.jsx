@@ -38,6 +38,9 @@ function loadClient() {
     loadStylesheet("/files-static/viewer/dist/css/themes.css");
     await loadScript("/files-static/viewer/dist/cdn/perspective-viewer.js");
     await loadScript("/files-static/viewer-datagrid/dist/cdn/perspective-viewer-datagrid.js");
+    // charts plugin: registering it adds the chart views to the viewer's
+    // plugin bar alongside the grid
+    await loadScript("/files-static/viewer-charts/dist/cdn/perspective-viewer-charts.js");
     // variable specifier: the bundler must leave this runtime import alone
     const url = "/files-static/client/dist/cdn/perspective.js";
     return await import(/* @vite-ignore */ url);

@@ -12,12 +12,36 @@ packages, not two.
 import shutil
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
 VERSION = "5.12.0"
-PACKAGES = ("viewer", "viewer-datagrid", "client", "server")
+PACKAGES = ("viewer", "viewer-datagrid", "viewer-charts", "client", "server")
 DEST = Path(__file__).resolve().parent.parent / "console" / "static" / "perspective"
+
+
+def _read(url: str, attempts: int = 3) -> bytes:
+    """Fetch a URL with retries; the npm registry routinely resets
+    connections under load, and a build should survive one bad minute."""
+    last: Exception = RuntimeError("unreachable")
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                return resp.read()
+        except OSError as exc:  # URLError, timeouts, resets
+            last = exc
+            if attempt < attempts - 1:
+                time.sleep(2 * (attempt + 1))
+    # Registry exhausted — the jsDelivr CDN mirrors npm tarballs verbatim.
+    if "registry.npmjs.org" in url:
+        mirror = url.replace("https://registry.npmjs.org", "https://cdn.jsdelivr.net/npm")
+        try:
+            with urllib.request.urlopen(mirror, timeout=60) as resp:
+                return resp.read()
+        except OSError:
+            pass
+    raise last
 
 
 def fetch(name: str) -> None:
@@ -25,8 +49,7 @@ def fetch(name: str) -> None:
     target = DEST / name / "dist"
     with tempfile.TemporaryDirectory() as tmp:
         tgz = Path(tmp) / f"{name}.tgz"
-        with urllib.request.urlopen(url, timeout=60) as resp, tgz.open("wb") as out:
-            out.write(resp.read())
+        tgz.write_bytes(_read(url))
         extract_dir = Path(tmp) / "pkg"
         with tarfile.open(tgz) as tf:
             tf.extractall(extract_dir, filter="data")
@@ -51,11 +74,22 @@ def assets_current() -> bool:
         return False
 
 
+def stamp_matches() -> bool:
+    try:
+        return (DEST / ".version").read_text(encoding="utf-8").strip() == VERSION
+    except OSError:
+        return False
+
+
 def main() -> None:
     if assets_current():
         print(f"perspective assets {VERSION} already present; skipping fetch")
         return
+    have_stamp = stamp_matches()
     for name in PACKAGES:
+        if have_stamp and (DEST / name / "dist").is_dir():
+            print(f"{name} {VERSION} already present; skipping")
+            continue
         fetch(name)
         print(f"fetched {name} {VERSION}")
     DEST.mkdir(parents=True, exist_ok=True)
