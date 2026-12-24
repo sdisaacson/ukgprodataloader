@@ -141,7 +141,7 @@ export default function Metrics() {
 
   const load = useCallback(() => {
     if (!slug) return;
-    apiFetch(`/tenants/${slug}/runs`).then(setData).catch(() => {});
+    apiFetch(`/api/tenants/${slug}/runs`).then(setData).catch(() => {});
   }, [slug]);
 
   useEffect(() => { load(); }, [load, tick]);
