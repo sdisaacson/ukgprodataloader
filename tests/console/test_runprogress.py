@@ -180,3 +180,16 @@ def test_pending_stages_present_for_all_ten(tmp_path):
     p = runprogress.build_progress(tmp_path, read_status(tmp_path))
     assert len(p["per_stage"]) == 10
     assert p["per_stage"]["employee_education"]["state"] == "pending"
+
+
+def test_build_progress_tolerates_unreadable_log(tmp_path):
+    """An unreadable run.log must not break progress assembly."""
+    log = tmp_path / "run.log"
+    log.write_text("=== stage: paygroup_payperiods -> csv\n", encoding="utf-8")
+    log.chmod(0o000)
+    try:
+        progress = runprogress.build_progress(tmp_path, None)
+    finally:
+        log.chmod(0o644)
+    assert progress["per_stage"]["paygroup_payperiods"]["state"] == "pending"
+    assert progress["per_stage"]["paygroup_payperiods"]["done"] is None

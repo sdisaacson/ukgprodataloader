@@ -195,3 +195,17 @@ def test_read_report_tolerates_missing_and_corrupt(tmp_tenant):
     assert estimate.read_report(tmp_tenant) is None
     (tmp_tenant / "estimate.json").write_text(json.dumps({"api_requests": 5}), encoding="utf-8")
     assert estimate.read_report(tmp_tenant) == {"api_requests": 5}
+
+
+def test_read_report_tolerates_unreadable(tmp_tenant):
+    """A present-but-unreadable report (bad SELinux label, perms) is no report."""
+    import os
+
+    p = tmp_tenant / "estimate.json"
+    p.write_text(json.dumps({"api_requests": 5}), encoding="utf-8")
+    p.chmod(0o000)
+    try:
+        assert estimate.read_report(tmp_tenant) is None
+    finally:
+        p.chmod(0o644)
+        os.unlink(p)

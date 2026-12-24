@@ -41,7 +41,7 @@ def read_runs(tenant_dir: Path, limit: int = 50) -> list[dict]:
     """Finished runs, newest first; corrupt lines are skipped, never raised."""
     try:
         text = (Path(tenant_dir) / RUNS_FILE).read_text(encoding="utf-8")
-    except (FileNotFoundError, NotADirectoryError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError):
         return []
     runs: list[dict] = []
     for line in text.splitlines():
@@ -127,7 +127,7 @@ def read_status(tenant_dir: Path) -> RunStatus:
     """Read run.status; a missing or unparsable file reads as idle."""
     try:
         data = json.loads((Path(tenant_dir) / STATUS_FILE).read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return RunStatus(state="idle")
     if not isinstance(data, dict):
         return RunStatus(state="idle")
@@ -144,7 +144,7 @@ def log_tail(tenant_dir: Path, max_bytes: int = 8000) -> str:
     """Last max_bytes of run.log; empty string when there is no log yet."""
     try:
         data = (Path(tenant_dir) / LOG_FILE).read_bytes()
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError:
         return ""
     return data[-max_bytes:].decode("utf-8", errors="replace")
 

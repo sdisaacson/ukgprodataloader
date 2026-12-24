@@ -77,7 +77,7 @@ def read_status(tenant_dir: Path) -> EstStatus:
     """Read estimate.status; a missing or unparsable file reads as idle."""
     try:
         data = json.loads((Path(tenant_dir) / ESTIMATE_STATUS_FILE).read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return EstStatus(state="idle")
     if not isinstance(data, dict):
         return EstStatus(state="idle")
@@ -94,7 +94,7 @@ def read_report(tenant_dir: Path) -> dict | None:
     """The tenant's last report; missing or corrupt reads as None, never raises."""
     try:
         data = json.loads((Path(tenant_dir) / REPORT_FILE).read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -114,7 +114,7 @@ def log_tail(tenant_dir: Path, max_bytes: int = 8000) -> str:
     """Last max_bytes of estimate.log; empty string when there is no log yet."""
     try:
         data = (Path(tenant_dir) / LOG_FILE).read_bytes()
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError:
         return ""
     return data[-max_bytes:].decode("utf-8", errors="replace")
 

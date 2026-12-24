@@ -75,3 +75,14 @@ def test_restart_finalize_also_archives(tmp_path):
     assert recs[0]["reason"] == "app-restarted"
     assert recs[0]["ended"] >= "2026"
     _ = now
+
+
+def test_read_runs_tolerates_unreadable(tmp_path):
+    """An unreadable runs.jsonl reads as no history, not a 500."""
+    f = tmp_path / "runs.jsonl"
+    f.write_text('{"state": "done"}\n', encoding="utf-8")
+    f.chmod(0o000)
+    try:
+        assert read_runs(tmp_path) == []
+    finally:
+        f.chmod(0o644)

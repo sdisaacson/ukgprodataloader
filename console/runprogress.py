@@ -37,7 +37,7 @@ LOG_CAP_BYTES = 2_000_000
 def _read_log(tenant_dir: Path) -> str:
     try:
         data = (Path(tenant_dir) / "run.log").read_bytes()
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError:
         return ""
     return data[-LOG_CAP_BYTES:].decode("utf-8", errors="replace")
 
