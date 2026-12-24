@@ -34,7 +34,12 @@ table) into panel layouts inside Perspective, and save those layouts.
 - `employees` — outer join of `person_details`,
   `employee_employment_details`, `employee_compensation_details`,
   `employee_demographic_details`, `employee_education`,
-  `employee_job_history_details` on `employee_id`. One row per employee.
+  `employee_job_history_details` on `employee_id`. One row per employee:
+  sources that ship several records per employee (education holds one row
+  per degree, job_history one per job event) are deduplicated to the first
+  record in file order before joining — full detail stays available in the
+  raw tables. *(Amended after review: without dedupe the join fanned out
+  ~29x on real data.)*
 - `pay_events` — `pay_register` joined with `payroll_deductions_history` on
   (`employee_id`, `pay_date`). Rows multiply where an employee has several
   deduction codes in a period; the UI labels it
@@ -44,9 +49,14 @@ table) into panel layouts inside Perspective, and save those layouts.
   `register__check_amount`, `deductions__benefit_amount`. Keys stay unprefixed.
 - All CSV columns read as strings (the DBA display contract, same as
   `/files/data`).
-- Missing source tables are skipped (join what exists); no sources → no table.
-- Cached as Arrow IPC at `<extracts_root>/<slug>/joined/<name>.arrow`, written
-  atomically (tmp + rename). A cache is rebuilt when any source CSV is newer.
+- Missing or malformed source tables are skipped (join what exists); no
+  sources → no table. One broken table never breaks the listing.
+- Cached as Arrow IPC at `<extracts_root>/<slug>/joined/<name>.arrow`, plus
+  a sidecar `.meta.json` (rows, cols, source signature): the listing reads
+  the sidecar, never the cache; a rebuild triggers when the source-file set
+  or any mtime changes; after delivery (raw CSVs deleted) the cache keeps
+  serving. *(Amended after review.)* The data endpoint refreshes before
+  serving, validates the bytes, and force-rebuilds a corrupt cache.
 
 ### Endpoints (`console/api.py`, both behind `roles.guard_tenant`)
 
@@ -72,7 +82,9 @@ table) into panel layouts inside Perspective, and save those layouts.
   into a shared module both pages import.
 - Save/Load/Delete named workspaces in `localStorage` under
   `workspaces:<slug>`: `{name → {panels: [{table, config: viewer.save()}]}}`.
-  JSON parse wrapped — corrupt storage must not whitescreen the page.
+  JSON parse wrapped and every entry shape-checked on read — corrupt or
+  hostile storage degrades to the valid subset, never a whitescreen.
+  Saving refuses (with a notice) while a panel is still initializing.
 
 ## Non-goals (v1)
 
