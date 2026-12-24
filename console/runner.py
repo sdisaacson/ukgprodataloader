@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from console.config import REPO_ROOT, VENV_PYTHON
 from console.dltconfig import regenerate_config
 
 GRACE_SECONDS = 10
@@ -340,8 +341,33 @@ def _watch(
             ),
         )
         archive_run(tenant_dir, read_status(tenant_dir))
+        _backfill_estimate(slug, tenant_dir, start_date, end_date)
     finally:
         RUNS.pop(slug, None)
+
+
+def _backfill_estimate(
+    slug: str, tenant_dir: Path, start_date: str | None, end_date: str | None
+) -> None:
+    """After a run ends, make sure an estimate exists for its window: the next
+    run over the same window then shows per-stage percentages. Fire-and-forget
+    — a refusal (already estimating, a newer run active) or a spawn failure
+    never touches the run's final state."""
+    from console.estimate import EstError, has_window_report, start_estimate
+
+    if not (start_date and end_date) or has_window_report(tenant_dir, start_date, end_date):
+        return
+    try:
+        start_estimate(
+            tenants_root=tenant_dir.parent,
+            slug=slug,
+            repo_root=REPO_ROOT,
+            venv_python=VENV_PYTHON,
+            start_date=start_date,
+            end_date=end_date,
+        )
+    except (EstError, OSError):
+        pass
 
 
 def _finish_cancel(
@@ -368,6 +394,7 @@ def _finish_cancel(
     )
     write_status(tenant_dir, final)
     archive_run(tenant_dir, final)
+    _backfill_estimate(tenant_dir.name, tenant_dir, start_date, end_date)
 
 
 def start_run(

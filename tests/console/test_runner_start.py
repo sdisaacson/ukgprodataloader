@@ -1,5 +1,9 @@
 # tests/console/test_runner_start.py
-import os, signal, sys, time, pytest
+import os
+import signal
+import sys
+import time
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from console import registry
@@ -125,3 +129,32 @@ def test_run_status_keeps_dates_after_cancel(tmp_tenant, monkeypatch):
     wait_for_state(tmp_tenant, "cancelled")
     st = read_status(tmp_tenant)
     assert st.start_date == "2025-11-07" and st.end_date == "2025-12-07"
+
+
+def test_done_run_backfills_estimate_for_window(tmp_tenant, monkeypatch, estimate_backfill_recorder):
+    """A finished run leaves an estimate for its window behind, so the next
+    run over the same window shows per-stage percentages."""
+    from console.config import REPO_ROOT, VENV_PYTHON
+
+    monkeypatch.setenv("STUB_SLEEP", "0.2")
+    start(tmp_tenant, start_date="2025-11-07", end_date="2025-12-07")
+    wait_for_state(tmp_tenant, "done")
+    assert len(estimate_backfill_recorder) == 1
+    call = estimate_backfill_recorder[0]
+    assert call["slug"] == tmp_tenant.name
+    assert call["tenants_root"] == tmp_tenant.parent
+    assert call["start_date"] == "2025-11-07" and call["end_date"] == "2025-12-07"
+    assert call["repo_root"] == REPO_ROOT and call["venv_python"] == VENV_PYTHON
+
+
+def test_backfill_skipped_when_window_already_estimated(
+    tmp_tenant, monkeypatch, estimate_backfill_recorder
+):
+    """A window-matched estimate.json makes the backfill a no-op."""
+    from console import estimate
+
+    monkeypatch.setattr(estimate, "has_window_report", lambda *a, **k: True)
+    monkeypatch.setenv("STUB_SLEEP", "0.2")
+    start(tmp_tenant, start_date="2025-11-07", end_date="2025-12-07")
+    wait_for_state(tmp_tenant, "done")
+    assert estimate_backfill_recorder == []

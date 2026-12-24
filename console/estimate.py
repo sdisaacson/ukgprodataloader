@@ -99,6 +99,17 @@ def read_report(tenant_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def has_window_report(tenant_dir: Path, start_date: str | None, end_date: str | None) -> bool:
+    """True when estimate.json exists and its stamped window equals these
+    dates — a matching report already answers this window, no replay needed."""
+    if not start_date or not end_date:
+        return False
+    report = read_report(tenant_dir)
+    return bool(report) and (
+        report.get("start_date") == start_date and report.get("end_date") == end_date
+    )
+
+
 def log_tail(tenant_dir: Path, max_bytes: int = 8000) -> str:
     """Last max_bytes of estimate.log; empty string when there is no log yet."""
     try:

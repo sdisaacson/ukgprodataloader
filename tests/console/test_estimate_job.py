@@ -38,6 +38,15 @@ def tmp_tenant(tmp_path):
     return tmp_path / registry.create_tenant(tmp_path, "Test Tenant")
 
 
+@pytest.fixture(autouse=True)
+def estimate_backfill_recorder(monkeypatch):
+    """Shadow the shared recorder seam: this module tests the real estimate
+    lifecycle, so spawning stays live here — instead the runner's post-run
+    backfill is disabled so completing a stub run never spawns a worker."""
+    monkeypatch.setattr(runner, "_backfill_estimate", lambda *a, **k: None)
+    return []
+
+
 def wait_for_state(tenant_dir, state, timeout=15):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
