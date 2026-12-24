@@ -56,3 +56,4 @@ legend{padding:0 0.4rem;font-weight:600;color:var(--blue);font-size:0.9rem}
 .help figure svg{width:100%;height:auto;display:block}
 .help ul{margin:0.5rem 0;padding-left:1.25rem}
 .help li{margin:0.3rem 0}
+.help figure img{width:100%;height:auto;display:block;border-radius:6px}

@@ -30,69 +30,23 @@ function Stage({ kicker, title, children }) {
 function WindowFigure() {
   return (
     <figure>
-      <svg viewBox="0 0 960 300" role="img" aria-label="The extraction window drawn over the full pay-period calendar; only pay dates inside it are kept">
-        <rect x="260" y="130" width="470" height="92" rx="8" fill="#D97D2E" opacity="0.10" stroke="#D97D2E" strokeWidth="1.5" />
-        <text x="495" y="118" textAnchor="middle" fontSize="13" fontWeight="600" letterSpacing="1.8" fill="#D97D2E">EXTRACTION WINDOW</text>
-        <rect x="60" y="170" width="840" height="12" rx="6" fill="#1B2A41" />
-        {[110, 190, 790, 870].map((cx) => (
-          <circle key={cx} cx={cx} cy="176" r="6" fill="#FAF7F2" stroke="#55677A" strokeWidth="2" />
-        ))}
-        {[300, 380, 460, 540, 620, 690].map((cx) => (
-          <circle key={cx} cx={cx} cy="176" r="7" fill="#D97D2E" />
-        ))}
-        <text x="480" y="214" textAnchor="middle" fontSize="14" fill="#55677A">pay-period calendar — returned whole, filtered in code</text>
-        <text x="260" y="244" textAnchor="middle" fontSize="14" fontWeight="600" fill="#1B2A41">start date</text>
-        <text x="730" y="244" textAnchor="middle" fontSize="14" fontWeight="600" fill="#1B2A41">stop date</text>
-        <defs>
-          <marker id="arrowBlue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-            <path d="M0,0 L8,4 L0,8 z" fill="#3D6A94" />
-          </marker>
-        </defs>
-        <line x1="712" y1="128" x2="762" y2="86" stroke="#3D6A94" strokeWidth="2.5" markerEnd="url(#arrowBlue)" />
-        <rect x="742" y="34" width="192" height="46" rx="8" fill="#fff" stroke="#1B2A41" strokeWidth="1.5" />
-        <text x="838" y="62" textAnchor="middle" fontSize="14" fontWeight="600" fill="#1B2A41">in-range pay dates</text>
-      </svg>
+      <img
+        src="/help/window.png"
+        alt="The extraction window drawn over the full pay-period calendar; only pay dates inside it are kept"
+        loading="lazy"
+      />
     </figure>
   );
 }
 
 function RelayFigure() {
-  const Box = ({ x, n, title, tags }) => (
-    <g>
-      <rect x={x} y="90" width="220" height="124" rx="10" fill="#1B2A41" />
-      <circle cx={x + 22} cy="116" r="5" fill="#D97D2E" />
-      <text x={x + 36} y="121" fontSize="16" fontWeight="600" fill="#fff">{n} · {title}</text>
-      {tags.map((t, i) => (
-        <g key={t}>
-          <rect x={x + 22} y={140 + i * 30} width={t.length * 8.4 + 20} height="22" rx="11" fill="#fff" opacity="0.14" />
-          <text x={x + 32} y={155 + i * 30} fontSize="13" fill="#fff">{t}</text>
-        </g>
-      ))}
-    </g>
-  );
   return (
     <figure>
-      <svg viewBox="0 0 960 300" role="img" aria-label="A relay: the calendar response feeds window requests, whose responses feed per-employee requests, whose results consolidate to one CSV per table">
-        <defs>
-          <marker id="arrowRelay" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
-            <path d="M0,0 L9,4.5 L0,9 z" fill="#3D6A94" />
-          </marker>
-          <marker id="arrowPatina" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
-            <path d="M0,0 L9,4.5 L0,9 z" fill="#3D7A5E" />
-          </marker>
-        </defs>
-        <Box x="30" n="1" title="Pay calendar" tags={["payGroup", "payDate"]} />
-        <Box x="370" n="2" title="Window requests" tags={["per pay group", "per pay date"]} />
-        <Box x="710" n="3" title="Per employee" tags={["employeeId"]} />
-        <line x1="252" y1="140" x2="364" y2="140" stroke="#3D6A94" strokeWidth="3" markerEnd="url(#arrowRelay)" />
-        <text x="310" y="166" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="#3D6A94">cached payGroup</text>
-        <text x="310" y="182" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="#3D6A94">+ payDate</text>
-        <line x1="592" y1="140" x2="704" y2="140" stroke="#3D6A94" strokeWidth="3" markerEnd="url(#arrowRelay)" />
-        <text x="648" y="166" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="#3D6A94">cached employeeId</text>
-        <line x1="820" y1="218" x2="820" y2="250" stroke="#3D7A5E" strokeWidth="3" markerEnd="url(#arrowPatina)" />
-        <rect x="710" y="256" width="220" height="40" rx="8" fill="#3D7A5E" />
-        <text x="820" y="281" textAnchor="middle" fontSize="14" fontWeight="600" fill="#fff">one CSV per table</text>
-      </svg>
+      <img
+        src="/help/relay.png"
+        alt="A relay: the calendar response feeds window requests, whose responses feed per-employee requests, whose results consolidate to one CSV per table"
+        loading="lazy"
+      />
     </figure>
   );
 }
