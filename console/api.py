@@ -15,7 +15,7 @@ import pyarrow.ipc
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from console import appsettings, auth, compress, config, extractfiles, reconcile, registry, roles, runner, runprogress, secretsio, sftpupload
+from console import appsettings, auth, compress, config, extractfiles, joindata, reconcile, registry, roles, runner, runprogress, secretsio, sftpupload
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(auth.require_auth)])
 
@@ -812,6 +812,61 @@ def tenant_file_data_api(request: Request, slug: str, file: str = Query(default=
         writer.write_table(table)
     return Response(
         content=sink.getvalue().to_pybytes(),
+        media_type="application/vnd.apache.arrow.file",
+    )
+
+
+# --- workspaces (joined tables + panel sources) ---
+
+
+def _csv_columns(path: Path) -> list[str]:
+    """Header field names, parsed from the first line only — the listing
+    endpoint must not parse 200k-row CSVs just to count columns."""
+    import csv as _csv
+
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            try:
+                return next(_csv.reader(fh))
+            except StopIteration:
+                return []
+    except (OSError, UnicodeDecodeError, _csv.Error):
+        return []
+
+
+@api_router.get("/tenants/{slug}/workspaces/tables", dependencies=[Depends(roles.guard_tenant)])
+def tenant_workspaces_tables_api(request: Request, slug: str):
+    _tenant_or_404(request, slug)
+    extracts_root = _extracts_root(request)
+    tables_dir = extractfiles.extract_tables_dir(extracts_root, slug)
+    tables = [
+        {**entry, "kind": "joined"}
+        for entry in joindata.refresh(extracts_root, slug)
+    ]
+    counts = (extractfiles.read_row_counts(tables_dir) or {}).get("files", {})
+    for f in extractfiles.discover_files(tables_dir):
+        tables.append({
+            "name": f["table"],
+            "kind": "raw",
+            "rel": f["rel"],
+            "rows": counts.get(f["rel"]),
+            "cols": len(_csv_columns(tables_dir / f["rel"])),
+            "built_at": None,
+            "stale": None,
+        })
+    return {"tables": tables}
+
+
+@api_router.get("/tenants/{slug}/workspaces/data", dependencies=[Depends(roles.guard_tenant)])
+def tenant_workspaces_data_api(request: Request, slug: str, table: str = Query(default="")):
+    _tenant_or_404(request, slug)
+    # cache_path is the allowlist: only employees/pay_events ever become a
+    # path, and only inside the tenant's joined cache dir.
+    path = joindata.cache_path(_extracts_root(request), slug, table)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "unknown table"})
+    return Response(
+        content=path.read_bytes(),
         media_type="application/vnd.apache.arrow.file",
     )
 
