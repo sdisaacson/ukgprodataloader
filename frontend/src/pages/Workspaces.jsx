@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiFetch, apiFetchRaw } from "../api";
 import { loadClient } from "../perspective";
@@ -125,13 +125,17 @@ const renamePairs = (renames) => Object.entries(renames)
 const renameKey = (renames) => Object.entries(renames)
   .map(([old, new_]) => `${old}>${new_}`).join(",");
 
-function Panel({ panel, maximized, anyMax, ensureTable, registerViewer, onRemove, onMax }) {
+function Panel({ panel, maximized, anyMax, ensureTable, registerViewer, onRemove, onMax,
+                 joined, raw, onPick }) {
   const ref = useRef(null);
   const [error, setError] = useState("");
-  const key = tableKey(panel.table);
-  const label = panelLabel(panel.table);
+  const blank = !panel.table;
+  const key = blank ? null : tableKey(panel.table);
+  const label = blank ? "empty viewer" : panelLabel(panel.table);
+  const removable = blank && panel.id !== "blank";
 
   useEffect(() => {
+    if (blank) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -154,52 +158,66 @@ function Panel({ panel, maximized, anyMax, ensureTable, registerViewer, onRemove
   }, [panel.table, panel.config, ensureTable]);
 
   return (
-    <div className="card" data-panel={key} data-max={!!maximized}
+    <div data-panel={blank ? "blank" : key} data-max={!!maximized}
       style={{
         gridColumn: panel.wide || maximized ? "span 2" : "auto",
         // a maximized panel is the only visible tile; the rest keep their
         // state (tables and configs) hidden underneath
         display: anyMax && !maximized ? "none" : "flex",
         flexDirection: "column",
-        padding: "0.5rem",
+        minWidth: 0,
         minHeight: 0,
+        // bare tiles over the hairline grid — no card chrome, like the
+        // files viewer
+        background: "var(--paper, #fff)",
       }}>
-      <div style={{ display: "flex", gap: "0.75rem", alignItems: "baseline", padding: "0 0.25rem", minWidth: 0 }}>
-        <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</strong>
-        <small style={{ flexShrink: 0 }}>{panel.table.kind === "joined" ? "joined table"
-          : panel.table.kind === "rawtable" ? "raw table" : "raw extract"}</small>
-        <span style={{ marginLeft: "auto", display: "flex", gap: "0.5rem" }}>
-          <button type="button" onClick={onMax}
-            title={maximized ? "restore" : "maximize"}>
-            {maximized ? "⤡ restore" : "⛶ maximize"}
-          </button>
-          <button type="button" onClick={onRemove} title="remove panel">✕</button>
-        </span>
-      </div>
+      {!blank && (
+        <div style={{ display: "flex", gap: "0.75rem", alignItems: "baseline", padding: "0.3rem 0.75rem", minWidth: 0 }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            fontSize: "12px", fontWeight: 600 }}>{label}</span>
+          <span style={{ flexShrink: 0, fontSize: "12px", opacity: 0.7 }}>
+            {panel.table.kind === "joined" ? "joined table"
+              : panel.table.kind === "rawtable" ? "raw table" : "raw extract"}</span>
+          <span style={{ marginLeft: "auto", display: "flex", gap: "0.5rem" }}>
+            <button type="button" onClick={onMax}
+              title={maximized ? "restore" : "maximize"}>
+              {maximized ? "⤡ restore" : "⛶ maximize"}
+            </button>
+            <button type="button" onClick={onRemove} title="remove panel">✕</button>
+          </span>
+        </div>
+      )}
+      {blank && removable && (
+        <div style={{ display: "flex", alignItems: "baseline", padding: "0.3rem 0.75rem" }}>
+          <span style={{ fontSize: "12px", opacity: 0.7 }}>pick a table below</span>
+          <button type="button" onClick={onRemove} title="remove panel"
+            style={{ marginLeft: "auto" }}>✕</button>
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
-      <div style={{ position: "relative", flex: 1, minHeight: 420 }}>
-        <perspective-viewer
-          ref={(el) => {
-            ref.current = el;
-            // the save flow reads viewer configs through this registry —
-            // without it every saved workspace would carry null configs
-            if (el) registerViewer(panel.id, el);
-            else registerViewer(panel.id, null);
-          }}
-          style={{ position: "absolute", inset: 0 }} />
+      <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
+        {blank
+          ? <FileList joined={joined} raw={raw} onPick={onPick} />
+          : <perspective-viewer
+              ref={(el) => {
+                ref.current = el;
+                // the save flow reads viewer configs through this registry —
+                // without it every saved workspace would carry null configs
+                if (el) registerViewer(panel.id, el);
+                else registerViewer(panel.id, null);
+              }}
+              style={{ position: "absolute", inset: 0 }} />}
       </div>
     </div>
   );
 }
 
-function Sidebar({ open, onToggle, slug, joined, raw, onPick, onNewJoin,
-                    join, onJoinField, onJoinApply, onJoinClose }) {
+function JoinForm({ joined, raw, join, onJoinField, onJoinApply, onJoinClose }) {
   useEffect(() => {
-    if (!join) return undefined;
     const onKey = (e) => { if (e.key === "Escape") onJoinClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [join, onJoinClose]);
+  }, [onJoinClose]);
 
   const options = [
     ...joined.map((t) => [t.name, t.name]),
@@ -214,18 +232,80 @@ function Sidebar({ open, onToggle, slug, joined, raw, onPick, onNewJoin,
     ? (leftEntry.columns ?? []).filter((c) => (rightEntry.columns ?? []).includes(c))
     : [];
   const cross = leftEntry && rightEntry && common.length === 0;
-  const total = joined.length + raw.length;
 
-  if (!open) {
-    return (
-      <button type="button" data-sidebar="collapsed" title="tables" onClick={onToggle}
-        style={{ writingMode: "vertical-rl", padding: "0.75rem 0.4rem",
-          alignSelf: "flex-start", margin: "0.75rem 0.25rem" }}>
-        » tables
-      </button>
-    );
-  }
+  // a popover under the header button — the page body stays pure viewers,
+  // like the files viewer
+  return (
+    <div data-join-form style={{ position: "absolute", top: "100%", left: "8.5rem",
+      zIndex: 20, border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6,
+      padding: "0.75rem", display: "grid", gap: "0.5rem", minWidth: "20rem",
+      background: "var(--paper, #fff)", boxShadow: "0 4px 16px rgba(0,0,0,0.12)" }}>
+      <strong>Join two tables</strong>
+      <label style={{ display: "grid", gap: "0.15rem" }}>
+        <small>left table</small>
+        <select data-join-left value={join.left ?? ""} onChange={onJoinField("left")}>
+          <option value="">— pick —</option>
+          {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+      <label style={{ display: "grid", gap: "0.15rem" }}>
+        <small>right table</small>
+        <select data-join-right value={join.right ?? ""} onChange={onJoinField("right")}>
+          <option value="">— pick —</option>
+          {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+      {leftEntry && rightEntry && !cross && (
+        <label style={{ display: "grid", gap: "0.15rem" }}>
+          <small>join key (in both tables)</small>
+          <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
+            <option value="">— pick —</option>
+            {common.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </label>
+      )}
+      {cross && (
+        <>
+          <label style={{ display: "grid", gap: "0.15rem" }}>
+            <small>left key</small>
+            <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
+              <option value="">— pick —</option>
+              {(leftEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "grid", gap: "0.15rem" }}>
+            <small>right key (renamed to match)</small>
+            <select data-join-key-right value={join.keyRight ?? ""} onChange={onJoinField("keyRight")}>
+              <option value="">— pick —</option>
+              {(rightEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        </>
+      )}
+      <label style={{ display: "grid", gap: "0.15rem" }}>
+        <small>join type</small>
+        <select data-join-type value={join.type} onChange={onJoinField("type")}>
+          <option value="inner">inner — rows matching on both sides</option>
+          <option value="left">left — keep every left row</option>
+          <option value="outer">outer — keep every row from both</option>
+        </select>
+      </label>
+      <div style={{ display: "flex", gap: "0.5rem" }}>
+        <button type="button" data-join-apply onClick={onJoinApply}
+          disabled={!(join.left && join.right && join.key && (!cross || join.keyRight))}>
+          join
+        </button>
+        <button type="button" onClick={onJoinClose}>cancel</button>
+      </div>
+      <small>Colliding columns are auto-prefixed with their table name.
+      For a right join, swap the two sides.</small>
+    </div>
+  );
+}
 
+// the table list lives INSIDE an empty viewer tile: click a name and that
+// tile loads it. Same viewer-sized text as the panels themselves.
+function FileList({ joined, raw, onPick }) {
   const row = (key, label, descriptor) => (
     <button type="button" key={key} data-table-key={key}
       onClick={() => onPick(descriptor)}
@@ -239,107 +319,25 @@ function Sidebar({ open, onToggle, slug, joined, raw, onPick, onNewJoin,
       </span>
     </button>
   );
-
   return (
-    <aside data-sidebar="open" style={{
-      width: 300, flexShrink: 0, height: "100vh", overflowY: "auto",
-      background: "var(--paper, #fff)", color: "inherit",
-      borderRight: "1px solid rgba(0,0,0,0.12)", padding: "0.75rem",
-      display: "flex", flexDirection: "column", gap: "0.1rem",
-    }}>
-      <div style={{ display: "flex", alignItems: "baseline", padding: "0 0.5rem" }}>
-        <h2 style={{ margin: 0, fontSize: "1rem" }}>Tables</h2>
-        <small style={{ marginLeft: "0.4rem" }}>{slug} · {total}</small>
-        <button type="button" onClick={onToggle} title="collapse"
-          style={{ marginLeft: "auto" }}>«</button>
-      </div>
-      <button type="button" data-new-join onClick={onNewJoin}
-        style={{ margin: "0.6rem 0.25rem 0.4rem" }}>
-        ＋ new join…
-      </button>
-      {join && (
-        <div data-join-form style={{ border: "1px solid rgba(0,0,0,0.15)",
-          borderRadius: 6, padding: "0.75rem", margin: "0 0.25rem 0.5rem",
-          display: "grid", gap: "0.5rem" }}>
-          <strong>Join two tables</strong>
-          <label style={{ display: "grid", gap: "0.15rem" }}>
-            <small>left table</small>
-            <select data-join-left value={join.left ?? ""} onChange={onJoinField("left")}>
-              <option value="">— pick —</option>
-              {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-            </select>
-          </label>
-          <label style={{ display: "grid", gap: "0.15rem" }}>
-            <small>right table</small>
-            <select data-join-right value={join.right ?? ""} onChange={onJoinField("right")}>
-              <option value="">— pick —</option>
-              {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-            </select>
-          </label>
-          {leftEntry && rightEntry && !cross && (
-            <label style={{ display: "grid", gap: "0.15rem" }}>
-              <small>join key (in both tables)</small>
-              <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
-                <option value="">— pick —</option>
-                {common.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
-          )}
-          {cross && (
-            <>
-              <label style={{ display: "grid", gap: "0.15rem" }}>
-                <small>left key</small>
-                <select data-join-key value={join.key ?? ""} onChange={onJoinField("key")}>
-                  <option value="">— pick —</option>
-                  {(leftEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-              <label style={{ display: "grid", gap: "0.15rem" }}>
-                <small>right key (renamed to match)</small>
-                <select data-join-key-right value={join.keyRight ?? ""} onChange={onJoinField("keyRight")}>
-                  <option value="">— pick —</option>
-                  {(rightEntry.columns ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-            </>
-          )}
-          <label style={{ display: "grid", gap: "0.15rem" }}>
-            <small>join type</small>
-            <select data-join-type value={join.type} onChange={onJoinField("type")}>
-              <option value="inner">inner — rows matching on both sides</option>
-              <option value="left">left — keep every left row</option>
-              <option value="outer">outer — keep every row from both</option>
-            </select>
-          </label>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
-            <button type="button" data-join-apply onClick={onJoinApply}
-              disabled={!(join.left && join.right && join.key && (!cross || join.keyRight))}>
-              join
-            </button>
-            <button type="button" onClick={onJoinClose}>cancel</button>
-          </div>
-          <small>Colliding columns are auto-prefixed with their table name.
-          For a right join, swap the two sides.</small>
-        </div>
-      )}
+    <div data-file-list style={{ position: "absolute", inset: 0, overflowY: "auto",
+      padding: "0.75rem 1rem" }}>
       {joined.length > 0 && (
         <>
-          <h3 style={{ margin: "0.4rem 0.5rem 0.1rem", fontSize: "0.85rem" }}>Joined tables</h3>
+          <h3 style={{ margin: "0.1rem 0.5rem 0.1rem", fontSize: "12px", opacity: 0.7 }}>Joined tables</h3>
           {joined.map((t) => row(t.name, t.name, { name: t.name, kind: "joined" }))}
         </>
       )}
       {raw.length > 0 && (
         <>
-          <h3 style={{ margin: "0.5rem 0.5rem 0.1rem", fontSize: "0.85rem" }}>Raw extracts</h3>
+          <h3 style={{ margin: "0.5rem 0.5rem 0.1rem", fontSize: "12px", opacity: 0.7 }}>Raw extracts</h3>
           {raw.map((t) => row(`table:${t.name}`, t.name, { name: t.name, kind: "rawtable" }))}
         </>
       )}
-      {total === 0 && (
-        <p style={{ padding: "0 0.5rem" }}>
-          <small>No tables hosted yet.</small>
-        </p>
+      {joined.length + raw.length === 0 && (
+        <p style={{ padding: "0 0.5rem", fontSize: "12px" }}>No tables hosted yet.</p>
       )}
-    </aside>
+    </div>
   );
 }
 
@@ -350,26 +348,9 @@ export default function Workspaces() {
   const [saved, setSaved] = useState({});
   const [active, setActive] = useState("");
   const [error, setError] = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(true); // persistent, gallery-style
   const [join, setJoin] = useState(null); // null | {left, right, type, key, keyRight}
   const workerRef = useRef(null);
   const dataRef = useRef(new Map()); // table key → worker table
-  const rootRef = useRef(null);
-  const [chrome, setChrome] = useState(null); // px above + below the page area
-
-  // the files viewer fills the viewport; this page must too, but it renders
-  // inside Shell's <main> (max-width + padding) — break out horizontally and
-  // measure the nav/main chrome for an exact viewport-below height
-  useLayoutEffect(() => {
-    const measure = () => {
-      const el = rootRef.current;
-      if (!el) return;
-      setChrome(el.getBoundingClientRect().top + window.scrollY);
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
   const viewerRefs = useRef(new Map()); // panel id → viewer element
   const nextId = useRef(1);
 
@@ -435,6 +416,20 @@ export default function Workspaces() {
     setPanels((current) => [...current, { id: nextId.current++, table, wide: false, max: false }]);
   };
 
+  // "+ viewer": an empty tile whose in-viewer list loads whatever is picked
+  const addBlank = () => {
+    setPanels((current) => [...current, { id: nextId.current++, table: null, wide: false, max: false }]);
+  };
+  // picking inside a tile loads it THERE (the list is the tile's open menu)
+  const pickInPanel = (panelId) => (descriptor) => {
+    setPanels((current) => current.map((p) => (
+      p.id === panelId ? { ...p, table: descriptor, config: undefined, wide: false, max: false } : p
+    )));
+  };
+  const pickFirst = (descriptor) => {
+    setPanels([{ id: nextId.current++, table: descriptor, wide: false, max: false }]);
+  };
+
   const joined = (tables ?? []).filter((t) => t.kind === "joined");
   const raw = (tables ?? []).filter((t) => t.kind === "rawtable");
   const anyMax = panels.some((p) => p.max);
@@ -497,6 +492,7 @@ export default function Workspaces() {
     if (!name) return;
     const entries = [];
     for (const panel of panels) {
+      if (!panel.table) continue; // empty tiles carry no state to save
       const viewer = viewerRefs.current.get(panel.id);
       // a viewer still initializing throws on save() — treat it as not
       // ready so the save is refused, never half-written
@@ -538,75 +534,80 @@ export default function Workspaces() {
     if (active === name) setActive("");
   };
 
+  // the files-viewer frame: absolute below the nav, thin header, the rest is
+  // pure viewer surface tiled edge to edge with hairline separators
   return (
-    <div ref={rootRef}
-      style={{ display: "flex", width: "100vw", marginLeft: "calc(50% - 50vw)",
-        // negative margins cancel main's 1.5rem padding the way the files
-        // viewer's absolute inset does — flush to the nav and viewport bottom
-        margin: "-1.5rem calc(50% - 50vw)",
-        height: chrome != null ? `calc(100vh - ${chrome}px)` : "100vh" }}>
-      <Sidebar open={sidebarOpen} onToggle={() => setSidebarOpen(!sidebarOpen)}
-        slug={slug} joined={joined} raw={raw} onPick={addPanel}
-        onNewJoin={() => setJoin({ type: "inner" })}
-        join={join} onJoinField={onJoinField} onJoinApply={onJoinApply}
-        onJoinClose={() => setJoin(null)} />
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <header style={{ display: "flex", gap: "1rem", alignItems: "baseline", flexWrap: "wrap", padding: "0.6rem 1.5rem" }}>
-          <Link to={`/tenants/${slug}`}>← tenant</Link>
-          <h1 style={{ margin: 0 }}>Workspaces</h1>
-          {panels.length > 0 && (
-            <button type="button" onClick={saveWorkspace}>
-              save workspace…
+    <div style={{ position: "absolute", inset: "3.5rem 0 0 0", display: "flex",
+      flexDirection: "column", background: "var(--paper, #fff)" }}>
+      <header style={{ display: "flex", gap: "0.75rem", alignItems: "baseline",
+        flexWrap: "wrap", padding: "0.4rem 1rem", position: "relative",
+        borderBottom: "1px solid rgba(0,0,0,0.08)" }}>
+        <Link to={`/tenants/${slug}`}>← tenant</Link>
+        <strong>Workspaces</strong>
+        {tables !== null && tables.length > 0 && (
+          <>
+            <button type="button" data-new-join onClick={() => setJoin({ type: "inner" })}>
+              join tables…
             </button>
-          )}
-          {Object.keys(saved).length > 0 && (
-            <span style={{ display: "flex", gap: "0.5rem", alignItems: "baseline" }}>
-              {Object.entries(saved).map(([name, ws]) => (
-                <span key={name} style={{ display: "inline-flex", gap: "0.25rem", alignItems: "baseline" }}>
-                  <button type="button" onClick={() => loadWorkspace(name)}
-                    style={name === active ? { fontWeight: 700 } : undefined}>
-                    {name}
-                  </button>
-                  <button type="button" title="delete workspace"
-                    onClick={() => deleteWorkspace(name)}>✕</button>
-                  <small>{(ws.panels || []).length}</small>
-                </span>
-              ))}
-            </span>
-          )}
-          {error && <span className="error">{error}</span>}
-        </header>
-        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 1.5rem" }}>
-          {tables === null && <p><small>loading…</small></p>}
-          {tables !== null && tables.length === 0 && (
-            <p style={{ paddingBottom: "1.5rem" }}>
-              <small>No extracts yet — run an extract for this tenant first, then
-              come back to build workspaces over the joined tables.</small>
-            </p>
-          )}
-          {tables !== null && tables.length > 0 && panels.length === 0 && (
-            <p style={{ paddingBottom: "1.5rem" }}>
-              <small>Pick a table from the sidebar to add a panel — each panel
-              is a full perspective view (grid or chart). “pay_events” holds
-              one row per employee/pay-date/deduction.</small>
-            </p>
-          )}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr",
-            gridAutoRows: "minmax(420px, 1fr)", gap: "0.75rem", height: "100%" }}>
-            {panels.map((panel) => (
-              <Panel key={panel.id} panel={panel} maximized={panel.max} anyMax={anyMax}
-                ensureTable={ensureTable}
-                registerViewer={(id, el) => {
-                  if (el) viewerRefs.current.set(id, el);
-                  else viewerRefs.current.delete(id);
-                }}
-                onRemove={() => setPanels((current) => current.filter((p) => p.id !== panel.id))}
-                onMax={() => setPanels((current) => current.map((p) => (
-                  p.id === panel.id ? { ...p, max: !p.max } : p
-                )))} />
+            <button type="button" data-add-viewer onClick={addBlank}>
+              + viewer
+            </button>
+          </>
+        )}
+        {panels.length > 0 && (
+          <button type="button" onClick={saveWorkspace}>
+            save workspace…
+          </button>
+        )}
+        {Object.keys(saved).length > 0 && (
+          <span style={{ display: "flex", gap: "0.5rem", alignItems: "baseline" }}>
+            {Object.entries(saved).map(([name, ws]) => (
+              <span key={name} style={{ display: "inline-flex", gap: "0.25rem", alignItems: "baseline" }}>
+                <button type="button" onClick={() => loadWorkspace(name)}
+                  style={name === active ? { fontWeight: 700 } : undefined}>
+                  {name}
+                </button>
+                <button type="button" title="delete workspace"
+                  onClick={() => deleteWorkspace(name)}>✕</button>
+                <small>{(ws.panels || []).length}</small>
+              </span>
             ))}
+          </span>
+        )}
+        {error && <span className="error">{error}</span>}
+        {join && (
+          <JoinForm joined={joined} raw={raw} join={join}
+            onJoinField={onJoinField} onJoinApply={onJoinApply}
+            onJoinClose={() => setJoin(null)} />
+        )}
+      </header>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "grid",
+        gridTemplateColumns: "1fr 1fr", gridAutoRows: "minmax(420px, 1fr)",
+        gap: "1px", background: "rgba(0,0,0,0.08)" }}>
+        {panels.map((panel) => (
+          <Panel key={panel.id} panel={panel} maximized={panel.max} anyMax={anyMax}
+            ensureTable={ensureTable}
+            joined={joined} raw={raw} onPick={pickInPanel(panel.id)}
+            registerViewer={(id, el) => {
+              if (el) viewerRefs.current.set(id, el);
+              else viewerRefs.current.delete(id);
+            }}
+            onRemove={() => setPanels((current) => current.filter((p) => p.id !== panel.id))}
+            onMax={() => setPanels((current) => current.map((p) => (
+              p.id === panel.id ? { ...p, max: !p.max } : p
+            )))} />
+        ))}
+        {tables !== null && tables.length === 0 && (
+          <div style={{ padding: "1rem", background: "var(--paper, #fff)" }}>
+            <small>No extracts yet — run an extract for this tenant first, then
+            come back to build workspaces over the joined tables.</small>
           </div>
-        </div>
+        )}
+        {panels.length === 0 && tables !== null && tables.length > 0 && (
+          <Panel panel={{ id: "blank", table: null }} maximized={false} anyMax={false}
+            ensureTable={ensureTable} joined={joined} raw={raw} onPick={pickFirst}
+            registerViewer={() => {}} onRemove={() => {}} onMax={() => {}} />
+        )}
       </div>
     </div>
   );
