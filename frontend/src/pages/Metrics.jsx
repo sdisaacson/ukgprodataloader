@@ -132,7 +132,7 @@ export default function Metrics() {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    apiFetch("/tenants").then((list) => {
+    apiFetch("/api/tenants").then((list) => {
       setTenants(list);
       if (list.length && !slug) setSlug(list[0].slug);
     }).catch(() => {});
