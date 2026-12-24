@@ -24,8 +24,8 @@ API contract (validated against the live tenant):
   per_Page = size, pagesCount inert
 - paygroup_payperiods paginates via the Link response header (rel="next")
 - Auth: Authorization: Basic (service account) + us-customer-api-key and
-  us-client-id tenant headers; partner-id on every request (global
-  PARTNER_ID secret, required — a run fails fast without it)
+  us-client-id tenant headers; partner-id on every request (the fixed
+  PARTNER_ID module constant — a tracking tag, not a secret)
 - company_pay_statements response: top-level json array; `payidentifier`
   is unique
 
@@ -239,6 +239,12 @@ def _log_request_response(response, *args, **kwargs) -> None:
     )
 
 
+# partner-id on every request: the network team's tag for tracking UKG API
+# traffic. Not a secret — one fixed value, tenant-independent, so it lives in
+# code and every tenant carries it with no setup at all.
+PARTNER_ID = "PrimeFORCE-GenUI-Demo"
+
+
 def _client() -> RESTClient:
     """RESTClient with the tenant headers + Basic auth from secrets."""
     base_url = _secret_or_none("UKG_BASE_URL")
@@ -251,16 +257,7 @@ def _client() -> RESTClient:
         "us-client-id": dlt.secrets["UKG_CLIENT_ID"],
         "Accept": "application/json",
     }
-    # every request carries partner-id: one global value, tenant-independent;
-    # a missing value is a loud config error, never a header-less request
-    try:
-        partner_id = dlt.secrets["PARTNER_ID"]
-    except Exception as exc:
-        raise RuntimeError(
-            "PARTNER_ID is not configured; every request must carry the "
-            "partner-id header. Set it once in the shared dlt secrets."
-        ) from exc
-    headers["partner-id"] = partner_id
+    headers["partner-id"] = PARTNER_ID
     client = RESTClient(
         base_url=base_url,
         headers=headers,

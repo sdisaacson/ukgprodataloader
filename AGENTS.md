@@ -58,8 +58,9 @@ environment or write it to `console/.password` (empty file also fails closed).
 
 A direct pipeline run needs secrets resolvable via dlt's chain (`DLT_HOME` pointing at a
 tenant dir, then environment): `UKG_BASE_URL` (required — the pipeline refuses to run
-without it), `UKG_API_KEY`, `UKG_CLIENT_ID`, `UKG_USERNAME`, `UKG_PASSWORD`, and
-`PARTNER_ID` (sent as a header on every request). Example:
+without it), `UKG_API_KEY`, `UKG_CLIENT_ID`, `UKG_USERNAME`, `UKG_PASSWORD`. The
+`partner-id` header sent on every request is the fixed `PARTNER_ID` constant in the
+pipeline module — not a secret, no setup needed. Example:
 
 ```bash
 DLT_HOME=console/tenants/<slug> uv run python ukg_extract_pipeline_dashboard.py
