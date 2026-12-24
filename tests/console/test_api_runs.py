@@ -2,6 +2,7 @@
 """GET /tenants/{slug}/runs: current run with live progress + run history."""
 
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +38,7 @@ def test_runs_route_merges_current_and_history(client):
     assert r.status_code == 201, r.text
     tenant_dir = next((root / "tenants").iterdir())
     (tenant_dir / "run.status").write_text(json.dumps(
-        {"state": "running", "pid": None,
+        {"state": "running", "pid": os.getpid(),
          "started": "2026-12-23T10:00:00+00:00", "ended": None,
          "exit_code": None, "reason": None,
          "start_date": "2026-12-01", "end_date": "2026-12-15"}))
