@@ -126,7 +126,7 @@ function RunCard({ run, progress }) {
 }
 
 export default function Metrics() {
-  const [tenants, setTenants] = useState([]);
+  const [tenants, setTenants] = useState(null);
   const [slug, setSlug] = useState("");
   const [data, setData] = useState(null);
   const [tick, setTick] = useState(0);
@@ -156,7 +156,7 @@ export default function Metrics() {
   return (
     <div className="runs">
       <h1>Runs</h1>
-      {tenants.length > 1 && (
+      {tenants && tenants.length > 1 && (
         <label style={{ maxWidth: "22rem", marginBottom: "1rem" }}>
           Tenant
           <select value={slug} onChange={(e) => setSlug(e.target.value)}>
@@ -165,6 +165,10 @@ export default function Metrics() {
             ))}
           </select>
         </label>
+      )}
+      {tenants && !tenants.length && (
+        <p><small>No tenants are shared with you yet — ask an administrator to
+          grant you access from Settings → Access.</small></p>
       )}
       {data && (
         <>
